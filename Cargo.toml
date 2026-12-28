@@ -1,0 +1,45 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/footprint-core",
+    "crates/footprint-windows",
+    "crates/footprint-audit",
+    "crates/footprint-memory",
+    "crates/footprint-guard",
+    "crates/footprint-storage",
+    "crates/footprint-power",
+    "crates/footprint-ipc",
+    "crates/footprint-cli",
+    "crates/footprint-agent",
+    "crates/footprint-ui",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["FOOTPRINT contributors"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Arunachalam07-glich/FOOTPRINT"
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2"
+log = "0.4"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+    "Win32_System_Services",
+    "Win32_System_Registry",
+    "Win32_System_Com",
+    "Win32_System_TaskScheduler",
+    "Win32_System_ProcessStatus",
+    "Win32_Storage_FileSystem",
+    "Win32_UI_Shell",
+    "Win32_Security",
+] }
+sysinfo = "0.33"
+chrono = "0.4"
+slint = "1.19"
+tokio = { version = "1", features = ["full"] }

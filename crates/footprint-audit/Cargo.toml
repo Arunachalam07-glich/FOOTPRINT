@@ -1,0 +1,10 @@
+[package]
+name = "footprint-audit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+footprint-core = { path = "../footprint-core" }
+serde = { workspace = true }
+thiserror = { workspace = true }

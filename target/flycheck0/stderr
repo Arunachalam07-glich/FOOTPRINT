@@ -1,0 +1,21 @@
+warning: unused field `authors` in `workspace.package`
+  --> Cargo.toml:20:1
+   |
+20 | authors = ["FOOTPRINT contributors"]
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.authors`
+warning: unused field `repository` in `workspace.package`
+  --> Cargo.toml:22:1
+   |
+22 | repository = "https://github.com/Arunachalam07-glich/FOOTPRINT"
+   | ^^^^^^^^^^
+   |
+help: consider removing the field `workspace.package.repository`
+warning: workspace (manifest) generated 2 warnings
+error: can't find bin `footprint` at path `C:\Users\ARUNACHALAM K\Documents\CODING\Footprint\crates\footprint-cli\src\main.rs`
+ --> C:\Users\ARUNACHALAM K\Documents\CODING\Footprint\crates\footprint-cli\Cargo.toml
+error: can't find bin `footprint` at path `C:\Users\ARUNACHALAM K\Documents\CODING\Footprint\crates\footprint-cli\src\main.rs`
+ --> C:\Users\ARUNACHALAM K\Documents\CODING\Footprint\crates\footprint-cli\Cargo.toml
+error: could not compile due to 2 previous target resolution errors
