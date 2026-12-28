@@ -225,16 +225,14 @@ Actual measurements will be published as development progresses.
 
 ## Development Roadmap
 
-- [ ] Phase 0 — Environment and architecture
-- [ ] Phase 1 — Windows system scanning engine
-- [ ] Phase 2 — Snapshots and application attribution
-- [ ] Phase 3 — Native desktop interface
-- [ ] Phase 4 — Memory Detective
-- [ ] Phase 5 — Memory Guard
-- [ ] Phase 6 — Installation Footprint
-- [ ] Phase 7 — Safe optimization and restoration
-- [ ] Phase 8 — Power Detective
-- [ ] Phase 9 — Performance testing and packaging
+- [x] Phase 0 — Environment and architecture
+- [x] Phase 1 — Windows system scanning engine and CLI
+- [x] Phase 2 — Snapshots, audit and application attribution
+- [x] Phase 3 / 3.1 — Memory monitoring, guard, SQLite history, retention, performance optimization
+- [x] Phase 4 — Premium native desktop UI (Slint, themes, tray, native backdrop)
+- [ ] Phase 5 — Power Detective expansion (drain history, sleep/wake analysis)
+- [ ] Phase 6 — Safe optimization and restoration
+- [ ] Phase 7 — Agent and automation
 - [ ] Version 1.0 — First stable public release
 
 ## System Requirements
@@ -285,6 +283,36 @@ cargo clippy --workspace --all-targets
 ```
 
 Additional build and launch instructions will be provided as the application develops.
+
+### Run the desktop UI
+
+```powershell
+cargo build --workspace --release
+.\target\release\footprint-ui.exe
+```
+
+`footprint-ui.exe` is the native Slint desktop application. All existing `footprint` CLI commands are unchanged.
+
+### Phase 4 desktop UI
+
+The desktop application is a read-only Slint window over the existing FOOTPRINT backend and local SQLite history.
+
+- Frameless window with a custom title bar, drag, resize borders, minimize, maximize and close.
+- Collapsible animated navigation sidebar.
+- Windows DWM Mica/Acrylic backdrop when supported, with an opaque fallback (`Native backdrop: Auto | Mica | Acrylic | Off`).
+- Six built-in themes: Midnight Glass, Aurora, Obsidian, Nebula, Frost, Ember, with live switching.
+- Custom theme editor: background, panel, accent and text colors, glass opacity, corner radius, animation speed, reduced motion and native backdrop. Saved to `%APPDATA%\FOOTPRINT\theme.toml`; import/export uses `%APPDATA%\FOOTPRINT\themes\footprint-theme.toml` by default.
+- System tray icon (Slint `SystemTrayIcon`) with Open and Exit menu items; optional minimize-to-tray keeps monitoring active while hidden.
+- Pages: Overview, Processes (virtualized list, top 500 by private memory, name/PID filter), Applications (virtualized list from the latest snapshot), Footprint Audit, Memory Detective, Memory Guard, Installation History, Power Detective, Optimization History and Settings.
+- Monitoring uses the same scheduler, guard and batched SQLite flush as `footprint memory watch`. Closing the window performs a graceful shutdown and final database flush.
+- The Slint software renderer is the default for a small memory footprint. Set `SLINT_BACKEND=winit-femtovg` to try the OpenGL renderer.
+
+Limitations in this phase:
+
+- Power Detective shows only measured battery/AC data from `GetSystemPowerStatus`; drain history and wake analysis are not implemented yet.
+- Optimization History is an honest read-only empty state; FOOTPRINT does not change services, tasks, startup entries or settings.
+- Applications, Installation History and Footprint Audit read saved snapshots. Capture at least two snapshots with the CLI or the Scan now button before comparing changes.
+- Tray menu actions (Open, Exit) and custom import/export paths are wired to the backend; automated interaction tests covered theme switching, custom apply, export, backdrop Off, minimize-to-tray and close-to-exit. Tray icon clicks themselves were not automated.
 
 ## Safety
 

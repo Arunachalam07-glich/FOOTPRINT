@@ -7,11 +7,7 @@ warning: unused workspace dependency `log`
    = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
 help: consider removing the workspace dependency `log`
 warning: workspace (manifest) generated 1 warning
-    Checking footprint-memory v0.1.0 (C:\Users\ARUNACHALAM K\Documents\CODING\Footprint\crates\footprint-memory)
-    Checking footprint-windows v0.1.0 (C:\Users\ARUNACHALAM K\Documents\CODING\Footprint\crates\footprint-windows)
-    Checking footprint-guard v0.1.0 (C:\Users\ARUNACHALAM K\Documents\CODING\Footprint\crates\footprint-guard)
-    Checking footprint-storage v0.1.0 (C:\Users\ARUNACHALAM K\Documents\CODING\Footprint\crates\footprint-storage)
-    Checking footprint-cli v0.1.0 (C:\Users\ARUNACHALAM K\Documents\CODING\Footprint\crates\footprint-cli)
+   Compiling footprint-ui v0.1.0 (C:\Users\ARUNACHALAM K\Documents\CODING\Footprint\crates\footprint-ui)
 warning: unused dependency `footprint-core`
  --> crates\footprint-agent\Cargo.toml:8:1
   |
@@ -62,20 +58,4 @@ warning: unused dependency `footprint-core`
   = note: `cargo::unused_dependencies` is set to `warn` by default
 help: consider removing the dependency on `footprint-core`
 warning: `footprint-power` (manifest) generated 1 warning
-warning: unused dependency `footprint-core`
- --> crates\footprint-ui\Cargo.toml:8:1
-  |
-8 | footprint-core = { path = "../footprint-core" }
-  | ^^^^^^^^^^^^^^
-  |
-  = note: `cargo::unused_dependencies` is set to `warn` by default
-help: consider removing the dependency on `footprint-core`
-warning: unused dependency `slint`
-  --> crates\footprint-ui\Cargo.toml:11:1
-   |
-11 | slint = { workspace = true }
-   | ^^^^^
-   |
-help: consider removing the dependency on `slint`
-warning: `footprint-ui` (manifest) generated 2 warnings
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.36s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.57s

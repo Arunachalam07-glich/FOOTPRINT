@@ -1,47 +1,57 @@
 # ROADMAP
 
-FOOTPRINT development is split into phases. Phase 0 and Phase 1 are complete.
+FOOTPRINT development is split into phases. Phases 0 through 4 are complete.
 
 ## Phase 0 — Environment and architecture (complete)
 
-- Verified Rust toolchain (rustc 1.101.0, cargo 1.101.0) and MSVC toolchain.
+- Verified Rust toolchain and MSVC toolchain.
 - Initialized modular Cargo workspace with 11 crates.
 - Documented architecture, safety rules, and development workflow.
 
 ## Phase 1 — Read-only system scanner and CLI (complete)
 
 - `footprint-core`: shared data types (memory, process, service, task, startup, snapshot, diff).
-- `footprint-windows`: read-only scanners for memory, processes, services, scheduled tasks, startup entries.
-- `footprint-cli`: `footprint` binary with commands `memory`, `processes`, `services`, `tasks`, `startup`, `snapshot`, `help`.
-- Verified on the development machine: 15.71 GB RAM reported, 313 services, 292 scheduled tasks, 22 startup entries, full JSON snapshot.
+- `footprint-windows`: read-only scanners for memory, processes, services, scheduled tasks, startup entries, applications.
+- `footprint-cli`: `footprint` binary with commands `memory`, `processes`, `services`, `tasks`, `startup`, `snapshot`, `audit`, `snapshots`, `applications`, `database`, `retention`, `config`, `help`.
 
-## Phase 2 — Audit engine (complete)
+## Phase 2 — Audit engine and storage (complete)
 
-- Baseline capture and diffing (added/removed/changed services, tasks, startup, processes).
+- Baseline capture and diffing (added/removed/changed services, tasks, startup, processes, applications).
 - Resource cost attribution over time.
+- SQLite storage with versioned schema and migrations.
 
 ## Phase 3 — Memory guard, history and retention (complete)
-
-## Phase 3.1 — Performance optimization (complete)
-
-- Multi-frequency sampling, metadata caching, batched persistence, bounded buffers, graceful flush.
 
 - Memory monitoring engine with Windows memory metrics (physical, commit, process working set/private/peak).
 - Configurable read-only Memory Guard with pressure levels, sustained pressure, growth, leak suspicion, dedup, cooldown, recovery.
 - SQLite history: system/process samples, pressure/growth events, alerts, sessions, daily aggregates.
 - Retention policies with dry-run previews and protected snapshots/baselines.
 - Versioned TOML configuration.
-- CLI: memory status/top/watch/history/alerts/process, retention status/preview/prune, config show/validate.
-- 31 automated tests pass; clippy clean; release build passes.
 
-## Phase 4 — Storage and history (planned)
+## Phase 3.1 — Performance optimization (complete)
 
-- SQLite-backed history (rusqlite) once available offline.
+- Multi-frequency sampling, metadata caching, batched persistence, bounded buffers, graceful flush.
 
-## Phase 5 — Power and scheduling intelligence (planned)
+## Phase 4 — Premium native desktop UI (complete)
 
-## Phase 6 — UI (Slint) (planned)
+- Native Slint desktop application (`footprint-ui.exe`) over the existing backend and database; all CLI commands preserved.
+- Frameless window with custom title bar, drag/resize, window controls, DPI-aware layout.
+- Windows DWM Mica/Acrylic backdrop with opaque fallback; system tray icon and optional minimize-to-tray.
+- Six built-in themes with live switching; custom theme editor; TOML persistence and theme import/export.
+- Ten pages using real backend data: Overview, Processes, Applications, Footprint Audit, Memory Detective, Memory Guard, Installation History, Power Detective, Optimization History, Settings.
+- Virtualized process and application lists; bounded in-memory buffers; rendering work skipped while hidden or minimized.
+- Verified: release UI averaging about 0.07% CPU and 41 MB working set (24 logical processors), all workspace tests and strict clippy passing.
+
+## Phase 5 — Power Detective expansion (planned)
+
+- Battery drain history, sleep/wake diagnostics and Modern Standby reporting (page exists now with measured battery/AC data only).
+
+## Phase 6 — Safe optimization and restoration (planned)
+
+- User-approved, reversible startup and background policy actions with optimization history (page exists now as an honest read-only empty state).
 
 ## Phase 7 — Agent and automation (planned)
+
+## Version 1.0 — First stable public release
 
 All phases remain read-only by default. No telemetry. No cloud.

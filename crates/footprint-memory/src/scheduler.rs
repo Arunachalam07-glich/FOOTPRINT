@@ -146,6 +146,10 @@ impl MonitorScheduler {
         self.cache.keys()
     }
 
+    pub fn cached_metadata(&self) -> Vec<ProcessMetadata> {
+        self.cache.values()
+    }
+
     pub fn due_system(&self, now: Instant) -> bool {
         due(
             self.last_system,

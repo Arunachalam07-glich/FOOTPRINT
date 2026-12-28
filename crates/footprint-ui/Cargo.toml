@@ -4,8 +4,24 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[[bin]]
+name = "footprint-ui"
+path = "src/main.rs"
+
 [dependencies]
 footprint-core = { path = "../footprint-core" }
+footprint-windows = { path = "../footprint-windows" }
+footprint-memory = { path = "../footprint-memory" }
+footprint-storage = { path = "../footprint-storage" }
+footprint-audit = { path = "../footprint-audit" }
 serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
+toml = "1.2"
+chrono = { workspace = true }
+windows = { workspace = true }
+raw-window-handle = { workspace = true }
 slint = { workspace = true }
+
+[build-dependencies]
+slint-build = { workspace = true }

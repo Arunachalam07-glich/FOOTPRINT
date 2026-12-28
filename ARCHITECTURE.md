@@ -58,3 +58,14 @@ Cargo workspace with crates under `crates/`:
 - `footprint-windows`: basic process discovery without per-process PSAPI calls; dynamic counter helper.
 - `footprint-storage`: batched system sample and alert inserts.
 - CLI memory watch uses multi-frequency sampling, batched persistence, and final flush on shutdown.
+
+## Phase 4 additions
+
+- `footprint-ui` is now a Slint 1.19 binary (`footprint-ui.exe`, build script compiles `ui/app.slint`) with the software renderer selected by default for a low memory footprint.
+- `src/monitor.rs`: worker thread reuses `MonitorScheduler`, the process metadata cache, the guard engine and batched SQLite flushes from the CLI path. It publishes bounded snapshots (`UiState`: 120 history points, 500 process rows, 100 alerts) to the UI thread through `Arc<Mutex<Option<UiState>>>`; the UI polls every 200 ms and skips applying state while hidden or minimized.
+- Worker commands: ScanNow, SetBaseline, CompareLatest, RetentionPreview. Process name/PID filtering runs on the UI thread over the bounded process model.
+- `src/theme.rs`: six presets, custom theme model, validation, TOML persistence (`%APPDATA%\FOOTPRINT\theme.toml`) and export/import (`%APPDATA%\FOOTPRINT\themes\footprint-theme.toml`).
+- `src/native.rs`: HWND extraction, DWM Mica/Acrylic backdrop via `DwmSetWindowAttribute(DWMWA_SYSTEMBACKDROP_TYPE)` and `DwmExtendFrameIntoClientArea`, dark title bar preference, battery status, computer name and generated tray/app icon.
+- `ui/app.slint`: design system (Theme global, Icon set, Card/FillCard, GlassButton, IconButton, NavItem, GlassToggle, GlassSlider, GlassInput, HistoryChart, Pill, StatBlock, AlertList, AppCard), title bar, animated collapsible sidebar, ten pages and loading overlay. Large tables use `ListView` virtualization.
+- `src/lib.rs`: state-to-model conversion, callbacks, tray callbacks, theme/backdrop application, backdrop timer after window creation, 200 ms poll timer and graceful exit (worker stop, join, tray hide, DB flush).
+- Tests: theme parsing/validation/persistence/import-export, native icon generation and DWM status formatting. `FOOTPRINT_UI_PAGE=0..9` selects the initial page for visual checks.

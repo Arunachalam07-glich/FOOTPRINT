@@ -59,3 +59,31 @@ Notes:
 - Controlled memory pressure raised system load to 82-97% and triggered process_high_memory alerts for allocators above 1 GB; no false system-pressure alerts occurred because sustained pressure requires 300 seconds by default.
 - Graceful shutdown verified interactively with Ctrl+C: the watch loop stopped, flushed pending samples, and printed "Stopped. N samples recorded."; DB sample count increased accordingly.
 - Comparison with previous 4% CPU / 9.8 MB: the previous measurement used the old single-frequency 5-second loop over 30 seconds; the new measurements use multi-frequency defaults and 2-15 minute windows, so values are not directly comparable. Average CPU fell from about 4% to below 0.1%.
+
+## Phase 4 desktop UI (release build)
+
+Environment: Windows 11, 24 logical processors, 15.7 GB RAM, release `footprint-ui.exe` (21.9 MB), Slint software renderer (default), default Midnight Glass theme, Mica backdrop, live monitoring worker running.
+
+Measurement method:
+- Start the release UI, wait 6 seconds, then sample `Get-Process footprint-ui` once per second.
+- CPU is normalized: process CPU delta / wall delta / 24 logical processors * 100.
+- Working set and private memory are in MB. Database and history files are not part of the process numbers.
+
+| Scenario | Duration | Samples | Avg CPU % | Peak CPU % | Avg WS MB | Peak WS MB | Avg Private MB | Peak Private MB |
+|---|---|---|---|---|---|---|---|---|
+| UI visible (Overview, live monitoring) | 25 s | 25 | 0.072 | 0.387 | 41.1 | 41.8 | 20.5 | 21.2 |
+| Window minimized (monitoring continues) | 15 s | 15 | 0.039 | 0.450 | 37.0 | 37.2 | 17.0 | 17.6 |
+
+Renderer comparison (same release binary, 12 s visible each):
+
+| Renderer | Avg CPU % | Avg WS MB | Peak WS MB | Avg Private MB |
+|---|---|---|---|---|
+| winit-software (default) | 0.064 | 40.3 | 41.1 | 20.1 |
+| winit-femtovg (OpenGL path on this machine) | 0.182 | 558.0 | 654.5 | 463.3 |
+
+Notes:
+- The OpenGL/femtovg path on the test machine consumed about 460-530 MB private memory and grew by roughly 10 MB/s while visible; the software renderer stayed flat around 41 MB working set with identical rendered output in screenshots. The application therefore selects the software renderer unless `SLINT_BACKEND` is set.
+- The combined GUI + monitoring worker averaged 0.072% CPU and 41 MB working set, meeting the Phase 4 targets (<1% CPU, <100 MB initial working set, <60 MB stretch working set). The minimized run was lower still.
+- Instantaneous peak CPU occurred during the 2-second state refresh; average stays far below the 1% target.
+- Helper tooling (PowerShell screenshot and click scripts) is not part of the measured process.
+- Hidden-to-tray operation was verified functionally in a debug build (window hidden, process alive and worker CPU advancing); it was not separately benchmarked in this release table.
