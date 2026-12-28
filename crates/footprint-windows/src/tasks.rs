@@ -1,9 +1,8 @@
-use chrono::{DateTime, Utc};
 use footprint_core::{ScheduledTaskInfo, TaskState};
 use std::process::Command;
 
 pub fn get_scheduled_tasks() -> Vec<ScheduledTaskInfo> {
-    let mut out = Vec::new();
+    let out = Vec::new();
 
     let output = match Command::new("schtasks")
         .args(["/query", "/fo", "CSV", "/v"])
@@ -118,7 +117,7 @@ fn parse_csv(text: &str) -> Vec<ScheduledTaskInfo> {
 }
 
 fn parse_schtasks_date(s: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-    use chrono::{NaiveDateTime, Utc};
+    use chrono::NaiveDateTime;
     if s.is_empty() || s.eq_ignore_ascii_case("N/A") || s.eq_ignore_ascii_case("never") {
         return None;
     }
@@ -211,4 +210,35 @@ fn parse_rows(text: &str) -> Vec<Vec<String>> {
     }
 
     rows2
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_rows;
+
+    #[test]
+    fn quoted_fields_with_commas() {
+        let text = r#""TaskName","Status","Author"
+"\Microsoft\Foo, Bar","Ready","DOMAIN\user"
+"#;
+        let rows = parse_rows(text);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1][0], r#"\Microsoft\Foo, Bar"#);
+        assert_eq!(rows[1][2], r#"DOMAIN\user"#);
+    }
+
+    #[test]
+    fn empty_result() {
+        let rows = parse_rows("");
+        assert!(rows.is_empty());
+    }
+
+    #[test]
+    fn unicode_field() {
+        let text = r#""TaskName","Author"
+"Tache","Utilisateur"
+"#;
+        let rows = parse_rows(text);
+        assert_eq!(rows[1][1], "Utilisateur");
+    }
 }

@@ -3,6 +3,10 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+fn default_scanner_version() -> String {
+    "0.2.0".to_string()
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum FootprintError {
     #[error("windows api error: {0}")]
@@ -11,6 +15,8 @@ pub enum FootprintError {
     Io(#[from] std::io::Error),
     #[error("serialization error: {0}")]
     Serde(#[from] serde_json::Error),
+    #[error("database error: {0}")]
+    Database(String),
     #[error("{0}")]
     Other(String),
 }
@@ -28,7 +34,6 @@ pub struct MemoryInfo {
     pub available_page_file_bytes: u64,
     pub total_virtual_bytes: u64,
     pub available_virtual_bytes: u64,
-    // Extended fields filled when available.
     pub standby_bytes: Option<u64>,
     pub cached_bytes: Option<u64>,
     pub committed_bytes: Option<u64>,
@@ -44,7 +49,7 @@ pub struct ProcessInfo {
     pub parent_pid: Option<u32>,
     pub name: String,
     pub exe_path: Option<String>,
-    pub memory_bytes: u64, // working set
+    pub memory_bytes: u64,
     pub virtual_memory_bytes: u64,
     pub private_bytes: u64,
     pub cpu_usage_percent: f32,
@@ -125,13 +130,33 @@ pub struct StartupEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InstalledApplication {
+    pub id: String,
+    pub name: String,
+    pub version: Option<String>,
+    pub publisher: Option<String>,
+    pub install_location: Option<String>,
+    pub install_date: Option<DateTime<Utc>>,
+    pub uninstall_string: Option<String>,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SystemSnapshot {
     pub captured_at: DateTime<Utc>,
+    #[serde(default = "default_scanner_version")]
+    pub scanner_version: String,
     pub memory: MemoryInfo,
     pub processes: Vec<ProcessInfo>,
     pub services: Vec<ServiceInfo>,
     pub tasks: Vec<ScheduledTaskInfo>,
     pub startup: Vec<StartupEntry>,
+    #[serde(default)]
+    pub applications: Vec<InstalledApplication>,
+    #[serde(default)]
+    pub scan_errors: Vec<String>,
+    #[serde(default)]
+    pub incomplete: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -144,4 +169,44 @@ pub struct DiffSummary {
     pub removed_startup: Vec<String>,
     pub added_processes: Vec<String>,
     pub removed_processes: Vec<String>,
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_serde_roundtrip() {
+        let snap = SystemSnapshot {
+            captured_at: Utc::now(),
+            scanner_version: "x".to_string(),
+            memory: MemoryInfo {
+                captured_at: Utc::now(),
+                memory_load_percent: 1,
+                total_physical_bytes: 2,
+                available_physical_bytes: 1,
+                used_physical_bytes: 1,
+                total_page_file_bytes: 2,
+                available_page_file_bytes: 1,
+                total_virtual_bytes: 2,
+                available_virtual_bytes: 1,
+                standby_bytes: None,
+                cached_bytes: None,
+                committed_bytes: None,
+                commit_limit_bytes: None,
+                compressed_bytes: None,
+                paged_pool_bytes: None,
+                nonpaged_pool_bytes: None,
+            },
+            processes: vec![],
+            services: vec![],
+            tasks: vec![],
+            startup: vec![],
+            applications: vec![],
+            scan_errors: vec![],
+            incomplete: false,
+        };
+        let s = serde_json::to_string(&snap).unwrap();
+        let back: SystemSnapshot = serde_json::from_str(&s).unwrap();
+        assert_eq!(back.scanner_version, "x");
+    }
 }

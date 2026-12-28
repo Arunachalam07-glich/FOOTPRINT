@@ -16,3 +16,12 @@
 - Implemented footprint-cli with commands memory, processes, services, tasks, startup, snapshot, help.
 - cargo check, cargo fmt, cargo test --workspace pass.
 - Known warnings cleaned: authors/repository workspace fields, unused mut, unused imports.
+## 2026-12-28 — Phase 2
+
+- Added SQLite storage (rusqlite bundled) with versioned schema and migrations.
+- Implemented persistent snapshots: create, list, show, compare, delete.
+- Implemented audit diff: services, tasks, startup, applications.
+- Implemented application attribution with confidence levels and evidence.
+- Added CLI commands: audit, snapshots, applications, database.
+- Added automated tests: 9 passing.
+- Verified release build and CLI smoke tests.

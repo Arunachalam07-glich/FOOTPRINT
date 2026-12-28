@@ -36,3 +36,9 @@ Cargo workspace with crates under `crates/`:
 - No telemetry, no cloud, no network calls.
 - Rust only; Slint UI later; no Electron/Python.
 - All scanner errors are non-fatal: return empty/partial results.
+## Phase 2 additions
+
+- `footprint-storage`: SQLite database in `%APPDATA%\FOOTPRINT\footprint.db`, versioned schema, transactions, indexes.
+- `footprint-audit`: snapshot diffing and application attribution with confidence levels.
+- Installed applications scanner via registry Uninstall keys.
+- SystemSnapshot now carries scanner_version, applications, scan_errors, incomplete.

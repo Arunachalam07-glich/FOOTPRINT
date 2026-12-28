@@ -10,3 +10,8 @@ Phase 1 measurements on development machine (Windows 11, 16 GB RAM):
 - Full snapshot serialization: writes JSON to disk; size depends on process list.
 
 No automated benchmark harness yet. Future phases will add criterion-based benchmarks.
+## Phase 2 measurements (release build, dev machine)
+
+- Full snapshot creation: ~1689 ms.
+- Database insert (snapshot): included in audit scan ~2327 ms.
+- Audit diff (two snapshots): ~42 ms.

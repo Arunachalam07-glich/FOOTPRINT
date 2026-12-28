@@ -15,7 +15,7 @@ FOOTPRINT development is split into phases. Phase 0 and Phase 1 are complete.
 - `footprint-cli`: `footprint` binary with commands `memory`, `processes`, `services`, `tasks`, `startup`, `snapshot`, `help`.
 - Verified on the development machine: 15.71 GB RAM reported, 313 services, 292 scheduled tasks, 22 startup entries, full JSON snapshot.
 
-## Phase 2 — Audit engine (planned)
+## Phase 2 — Audit engine (complete)
 
 - Baseline capture and diffing (added/removed/changed services, tasks, startup, processes).
 - Resource cost attribution over time.
