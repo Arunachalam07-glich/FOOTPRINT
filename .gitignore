@@ -1,1 +1,15 @@
-/.freebuff
+# Rust build artifacts
+/target
+**/*.rs.bk
+Cargo.lock
+
+# Freebuff Desktop metadata
+.freebuff/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+Thumbs.db
+.DS_Store

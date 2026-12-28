@@ -1,12 +1,13 @@
 use chrono::Utc;
 use footprint_core::{MemoryInfo, Result};
-use windows::Win32::System::Memory::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
 pub fn get_memory_info() -> Result<MemoryInfo> {
     let mut status = MEMORYSTATUSEX::default();
     status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
     unsafe {
-        GlobalMemoryStatusEx(&mut status).map_err(|e| footprint_core::FootprintError::Windows(e.to_string()))?;
+        GlobalMemoryStatusEx(&mut status)
+            .map_err(|e| footprint_core::FootprintError::Windows(e.to_string()))?;
     }
     let total = status.ullTotalPhys;
     let available = status.ullAvailPhys;

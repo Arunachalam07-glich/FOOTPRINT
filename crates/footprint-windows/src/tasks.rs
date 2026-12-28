@@ -1,149 +1,223 @@
-use chrono::{DateTime, TimeZone, Utc};
+use chrono::{DateTime, Utc};
 use footprint_core::{ScheduledTaskInfo, TaskState};
-use windows::Win32::System::Com::{CoInitializeEx, CoCreateInstance, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
-use windows::Win32::System::TaskScheduler::{
-    CLSID_CTaskScheduler, ITaskFolder, ITaskFolderCollection, IRegisteredTask, IRegisteredTaskCollection,
-    ITaskDefinition, IRegistrationInfo, IActionCollection, IExecAction, TASK_STATE_DISABLED, TASK_STATE_QUEUED,
-    TASK_STATE_READY, TASK_STATE_RUNNING, TASK_STATE_UNKNOWN, TASK_ACTION_EXEC,
-};
-use windows::Win32::System::Variant::VARIANT;
-use windows_core::BSTR;
+use std::process::Command;
 
 pub fn get_scheduled_tasks() -> Vec<ScheduledTaskInfo> {
     let mut out = Vec::new();
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        let service: windows::Win32::System::TaskScheduler::ITaskService =
-            match CoCreateInstance::<_, windows::Win32::System::TaskScheduler::ITaskService>(
-                &CLSID_CTaskScheduler,
-                None,
-                CLSCTX_INPROC_SERVER,
-            ) {
-                Ok(s) => s,
-                Err(_) => {
-                    CoUninitialize();
-                    return out;
-                }
-            };
 
-        let empty = VARIANT::default();
-        let _ = service.Connect(&empty, &empty, &empty, &empty);
-
-        let root_path = BSTR::from("\\");
-        if let Ok(root) = service.GetFolder(&root_path) {
-            collect_folder(&root, &mut out);
+    let output = match Command::new("schtasks")
+        .args(["/query", "/fo", "CSV", "/v"])
+        .output()
+    {
+        Ok(o) => o,
+        Err(_) => return out,
+    };
+    if !output.status.success() {
+        // Try without /v
+        let output2 = match Command::new("schtasks")
+            .args(["/query", "/fo", "CSV"])
+            .output()
+        {
+            Ok(o) => o,
+            Err(_) => return out,
+        };
+        if !output2.status.success() {
+            return out;
         }
-        CoUninitialize();
+        return parse_csv(&String::from_utf8_lossy(&output2.stdout));
     }
-    out
+
+    parse_csv(&String::from_utf8_lossy(&output.stdout))
 }
 
-fn collect_folder(folder: &ITaskFolder, out: &mut Vec<ScheduledTaskInfo>) {
-    // Tasks
-    if let Ok(coll) = unsafe { folder.GetTasks(0) } {
-        if let Ok(count) = unsafe { coll.Count() } {
-            for i in 0..count {
-                let mut v = VARIANT::default();
-                unsafe {
-                    v.Anonymous.Anonymous.vt = windows::Win32::System::Variant::VT_I4;
-                    v.Anonymous.Anonymous.Anonymous.lVal = i + 1; // 1-based
-                }
-                if let Ok(task) = unsafe { coll.get_Item(&v) } {
-                    if let Some(info) = task_to_info(&task) {
-                        out.push(info);
-                    }
-                }
-            }
-        }
+fn parse_csv(text: &str) -> Vec<ScheduledTaskInfo> {
+    let rows = parse_rows(text);
+    if rows.is_empty() {
+        return Vec::new();
     }
-    // Subfolders
-    if let Ok(folders) = unsafe { folder.GetFolders(0) } {
-        if let Ok(count) = unsafe { folders.Count() } {
-            for i in 0..count {
-                let mut v = VARIANT::default();
-                unsafe {
-                    v.Anonymous.Anonymous.vt = windows::Win32::System::Variant::VT_I4;
-                    v.Anonymous.Anonymous.Anonymous.lVal = i + 1;
-                }
-                if let Ok(sub) = unsafe { folders.get_Item(&v) } {
-                    collect_folder(&sub, out);
-                }
-            }
-        }
-    }
-}
+    let header = &rows[0];
+    let idx = |name: &str| {
+        header
+            .iter()
+            .position(|h| h.trim().eq_ignore_ascii_case(name))
+    };
 
-fn task_to_info(task: &IRegisteredTask) -> Option<ScheduledTaskInfo> {
-    unsafe {
-        let name = task.Name().ok()?.to_string();
-        let path = task.Path().ok()?.to_string();
-        let state = match task.State().ok()? {
-            TASK_STATE_DISABLED => TaskState::Disabled,
-            TASK_STATE_QUEUED => TaskState::Queued,
-            TASK_STATE_READY => TaskState::Ready,
-            TASK_STATE_RUNNING => TaskState::Running,
+    let i_name = idx("TaskName");
+    let i_status = idx("Status").or_else(|| idx("Scheduled Task State"));
+    let i_author = idx("Author");
+    let i_last = idx("Last Run Time");
+    let i_next = idx("Next Run Time");
+    let i_action = idx("Task To Run");
+
+    let mut out = Vec::new();
+    for row in rows.iter().skip(1) {
+        if row.is_empty() {
+            continue;
+        }
+        let name = i_name
+            .and_then(|i| row.get(i))
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        if name.is_empty() {
+            continue;
+        }
+        // Skip header repeats
+        if name.eq_ignore_ascii_case("TaskName") {
+            continue;
+        }
+        let status_str = i_status
+            .and_then(|i| row.get(i))
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        let state = match status_str.to_lowercase().as_str() {
+            "ready" => TaskState::Ready,
+            "running" => TaskState::Running,
+            "disabled" => TaskState::Disabled,
             _ => TaskState::Unknown,
         };
-        let mut author = None;
-        let mut description = None;
+        // schtasks sometimes reports "Queued" via Status column? Handle.
+        let state = if status_str.eq_ignore_ascii_case("queued") {
+            TaskState::Queued
+        } else {
+            state
+        };
+
+        let author = i_author
+            .and_then(|i| row.get(i))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("N/A"));
+        let description = None;
         let mut actions = Vec::new();
-        if let Ok(def) = task.Definition() {
-            if let Ok(info) = def.RegistrationInfo() {
-                let mut b = BSTR::default();
-                if info.Author(&mut b).is_ok() && !b.is_empty() {
-                    author = Some(b.to_string());
-                }
-                let mut b = BSTR::default();
-                if info.Description(&mut b).is_ok() && !b.is_empty() {
-                    description = Some(b.to_string());
-                }
-            }
-            if let Ok(ac) = def.Actions() {
-                let mut c = 0i32;
-                let _ = ac.Count(&mut c);
-                for j in 0..c {
-                    if let Ok(a) = ac.get_Item(j) {
-                        let mut ty = windows::Win32::System::TaskScheduler::TASK_ACTION_TYPE(0);
-                        let _ = a.Type(&mut ty);
-                        if ty == TASK_ACTION_EXEC {
-                            if let Ok(exec) = a.cast::<IExecAction>() {
-                                let mut b = BSTR::default();
-                                if exec.Path(&mut b).is_ok() && !b.is_empty() {
-                                    actions.push(b.to_string());
-                                } else {
-                                    actions.push(format!("exec (action {})", j));
-                                }
-                            } else {
-                                actions.push(format!("exec (action {})", j));
-                            }
-                        } else {
-                            actions.push(format!("action type {}", ty.0));
-                        }
-                    }
+        if let Some(i) = i_action {
+            if let Some(v) = row.get(i) {
+                let v = v.trim();
+                if !v.is_empty() && !v.eq_ignore_ascii_case("N/A") {
+                    actions.push(v.to_string());
                 }
             }
         }
-        let last_run = task.LastRunTime().ok().and_then(filetime_to_utc);
-        let next_run = task.NextRunTime().ok().and_then(filetime_to_utc);
+        let last_run = i_last
+            .and_then(|i| row.get(i))
+            .and_then(|s| parse_schtasks_date(s.trim()));
+        let next_run = i_next
+            .and_then(|i| row.get(i))
+            .and_then(|s| parse_schtasks_date(s.trim()));
 
-        Some(ScheduledTaskInfo {
-            name,
-            path,
+        out.push(ScheduledTaskInfo {
+            name: name.clone(),
+            path: name,
             state,
             author,
             description,
             last_run,
             next_run,
             actions,
-        })
+        });
     }
+    out
 }
 
-fn filetime_to_utc(v: f64) -> Option<DateTime<Utc>> {
-    // COM date is days since 1899-12-30. Convert.
-    if v <= 0.0 { return None; }
-    // OLE automation date to unix timestamp
-    let unix_days = v - 25569.0; // 1970-01-01
-    let secs = (unix_days * 86400.0) as i64;
-    Utc.timestamp_opt(secs, 0).single()
+fn parse_schtasks_date(s: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    use chrono::{NaiveDateTime, Utc};
+    if s.is_empty() || s.eq_ignore_ascii_case("N/A") || s.eq_ignore_ascii_case("never") {
+        return None;
+    }
+    // Try common formats: "12/28/2026 4:05:00 PM" or "2026-12-28 16:05:00"
+    let formats = [
+        "%m/%d/%Y %I:%M:%S %p",
+        "%m/%d/%Y %H:%M:%S",
+        "%Y-%m-%d %H:%M:%S",
+        "%d/%m/%Y %H:%M:%S",
+    ];
+    for f in formats {
+        if let Ok(ndt) = NaiveDateTime::parse_from_str(s, f) {
+            return Some(ndt.and_utc());
+        }
+    }
+    None
+}
+
+// Minimal CSV row parser handling quoted fields.
+fn parse_rows(text: &str) -> Vec<Vec<String>> {
+    let mut current_row: Vec<String> = Vec::new();
+    let mut field = String::new();
+    let mut in_quotes = false;
+    let mut chars = text.chars().peekable();
+    let mut at_field_start = true;
+
+    // We'll process char by char.
+    let mut line_ended = false;
+    // Use a state machine over the whole text.
+    let mut i = 0;
+    let bytes: Vec<char> = text.chars().collect();
+    let n = bytes.len();
+    // We'll build fields and rows.
+    let mut rows2: Vec<Vec<String>> = Vec::new();
+    let mut row: Vec<String> = Vec::new();
+    let mut f = String::new();
+    let mut inq = false;
+    let mut field_started = false;
+
+    while i < n {
+        let c = bytes[i];
+        if inq {
+            if c == '"' {
+                if i + 1 < n && bytes[i + 1] == '"' {
+                    f.push('"');
+                    i += 2;
+                    continue;
+                } else {
+                    inq = false;
+                    i += 1;
+                    continue;
+                }
+            } else {
+                f.push(c);
+                i += 1;
+                continue;
+            }
+        } else {
+            match c {
+                '"' => {
+                    inq = true;
+                    field_started = true;
+                    i += 1;
+                }
+                ',' => {
+                    row.push(f.clone());
+                    f.clear();
+                    field_started = true;
+                    i += 1;
+                }
+                '\n' => {
+                    row.push(f.clone());
+                    f.clear();
+                    // Only push non-empty rows
+                    if !row.iter().all(|s| s.trim().is_empty()) {
+                        rows2.push(row.clone());
+                    }
+                    row.clear();
+                    field_started = false;
+                    i += 1;
+                }
+                '\r' => {
+                    i += 1;
+                }
+                _ => {
+                    f.push(c);
+                    field_started = true;
+                    i += 1;
+                }
+            }
+        }
+    }
+    // trailing field/row
+    if field_started || !f.is_empty() || !row.is_empty() {
+        row.push(f);
+        if !row.iter().all(|s| s.trim().is_empty()) {
+            rows2.push(row);
+        }
+    }
+
+    rows2
 }

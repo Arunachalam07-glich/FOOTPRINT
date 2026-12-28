@@ -1,5 +1,5 @@
 use footprint_core::ProcessInfo;
-use sysinfo::{ProcessRefreshKind, System, ProcessesToUpdate, RefreshKind};
+use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ};
@@ -42,7 +42,8 @@ fn private_bytes_for(pid: u32) -> Option<u64> {
         counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
         let res = GetProcessMemoryInfo(
             handle,
-            &mut counters as *mut PROCESS_MEMORY_COUNTERS_EX as *mut windows::Win32::System::ProcessStatus::PROCESS_MEMORY_COUNTERS,
+            &mut counters as *mut PROCESS_MEMORY_COUNTERS_EX
+                as *mut windows::Win32::System::ProcessStatus::PROCESS_MEMORY_COUNTERS,
             counters.cb,
         );
         let _ = CloseHandle(handle);

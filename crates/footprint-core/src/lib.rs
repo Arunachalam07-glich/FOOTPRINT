@@ -44,7 +44,7 @@ pub struct ProcessInfo {
     pub parent_pid: Option<u32>,
     pub name: String,
     pub exe_path: Option<String>,
-    pub memory_bytes: u64,        // working set
+    pub memory_bytes: u64, // working set
     pub virtual_memory_bytes: u64,
     pub private_bytes: u64,
     pub cpu_usage_percent: f32,
