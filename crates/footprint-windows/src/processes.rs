@@ -1,8 +1,12 @@
 use footprint_core::ProcessInfo;
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
-use windows::Win32::Foundation::CloseHandle;
-use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
-use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ};
+use windows::Win32::Foundation::{CloseHandle, FILETIME};
+use windows::Win32::System::ProcessStatus::{
+    GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
+};
+use windows::Win32::System::Threading::{
+    GetProcessTimes, OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
+};
 
 pub fn get_processes() -> Vec<ProcessInfo> {
     let mut sys = System::new_with_specifics(
@@ -16,7 +20,11 @@ pub fn get_processes() -> Vec<ProcessInfo> {
         let name = p.name().to_string_lossy().to_string();
         let exe_path = p.exe().map(|x| x.to_string_lossy().to_string());
         let parent_pid = p.parent().map(|x| x.as_u32());
-        let private_bytes = private_bytes_for(pid_u32).unwrap_or(0);
+        let (private_bytes, peak_working_set_bytes) = unsafe {
+            process_memory_counters(pid_u32)
+                .unwrap_or_else(|| (private_bytes_for(pid_u32).unwrap_or(0), 0))
+        };
+        let creation = unsafe { process_creation_unix(pid_u32).unwrap_or(p.start_time()) };
 
         out.push(ProcessInfo {
             pid: pid_u32,
@@ -26,9 +34,10 @@ pub fn get_processes() -> Vec<ProcessInfo> {
             memory_bytes: p.memory(),
             virtual_memory_bytes: p.virtual_memory(),
             private_bytes,
+            peak_working_set_bytes,
             cpu_usage_percent: p.cpu_usage(),
             cumulative_cpu_seconds: 0.0,
-            start_time_unix: Some(p.start_time()),
+            start_time_unix: Some(creation),
             publisher: None,
         });
     }
@@ -38,12 +47,13 @@ pub fn get_processes() -> Vec<ProcessInfo> {
 fn private_bytes_for(pid: u32) -> Option<u64> {
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid).ok()?;
-        let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
-        counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+        let mut counters = PROCESS_MEMORY_COUNTERS_EX {
+            cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+            ..Default::default()
+        };
         let res = GetProcessMemoryInfo(
             handle,
-            &mut counters as *mut PROCESS_MEMORY_COUNTERS_EX
-                as *mut windows::Win32::System::ProcessStatus::PROCESS_MEMORY_COUNTERS,
+            &mut counters as *mut PROCESS_MEMORY_COUNTERS_EX as *mut PROCESS_MEMORY_COUNTERS,
             counters.cb,
         );
         let _ = CloseHandle(handle);
@@ -53,4 +63,48 @@ fn private_bytes_for(pid: u32) -> Option<u64> {
             None
         }
     }
+}
+
+unsafe fn process_memory_counters(pid: u32) -> Option<(u64, u64)> {
+    let handle = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid).ok()?;
+    let mut counters = PROCESS_MEMORY_COUNTERS_EX {
+        cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+        ..Default::default()
+    };
+    let res = GetProcessMemoryInfo(
+        handle,
+        &mut counters as *mut PROCESS_MEMORY_COUNTERS_EX as *mut PROCESS_MEMORY_COUNTERS,
+        counters.cb,
+    );
+    let _ = CloseHandle(handle);
+    if res.is_ok() {
+        Some((
+            counters.PrivateUsage as u64,
+            counters.PeakWorkingSetSize as u64,
+        ))
+    } else {
+        None
+    }
+}
+
+unsafe fn process_creation_unix(pid: u32) -> Option<u64> {
+    let handle = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid).ok()?;
+    let mut creation = FILETIME::default();
+    let mut exit = FILETIME::default();
+    let mut kernel = FILETIME::default();
+    let mut user = FILETIME::default();
+    let ok = GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user).is_ok();
+    let _ = CloseHandle(handle);
+    if !ok {
+        return None;
+    }
+    let ft = (creation.dwHighDateTime as u64) << 32 | (creation.dwLowDateTime as u64);
+    if ft == 0 {
+        return None;
+    }
+    let unix_100ns = ft as i128 - 116444736000000000i128;
+    if unix_100ns < 0 {
+        return None;
+    }
+    Some((unix_100ns / 10_000_000) as u64)
 }

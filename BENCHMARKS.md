@@ -15,3 +15,10 @@ No automated benchmark harness yet. Future phases will add criterion-based bench
 - Full snapshot creation: ~1689 ms.
 - Database insert (snapshot): included in audit scan ~2327 ms.
 - Audit diff (two snapshots): ~42 ms.
+
+## Phase 3 measurements (release build, dev machine)
+
+- Monitoring memory usage: ~9.8 MB (target <30 MB).
+- Monitoring CPU usage: ~4.0% average over 30s (target <1%).
+- Sampling interval: 5 s default.
+- Database size after ~31 samples + alerts: ~2.3 MB.

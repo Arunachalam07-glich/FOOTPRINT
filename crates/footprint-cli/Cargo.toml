@@ -13,6 +13,9 @@ footprint-core = { path = "../footprint-core" }
 footprint-windows = { path = "../footprint-windows" }
 footprint-storage = { path = "../footprint-storage" }
 footprint-audit = { path = "../footprint-audit" }
+footprint-memory = { path = "../footprint-memory" }
+footprint-guard = { path = "../footprint-guard" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+windows = { workspace = true }

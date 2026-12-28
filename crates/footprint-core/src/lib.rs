@@ -23,6 +23,14 @@ pub enum FootprintError {
 
 pub type Result<T> = std::result::Result<T, FootprintError>;
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum PressureLevel {
+    Normal,
+    Elevated,
+    High,
+    Critical,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemoryInfo {
     pub captured_at: DateTime<Utc>,
@@ -52,6 +60,8 @@ pub struct ProcessInfo {
     pub memory_bytes: u64,
     pub virtual_memory_bytes: u64,
     pub private_bytes: u64,
+    #[serde(default)]
+    pub peak_working_set_bytes: u64,
     pub cpu_usage_percent: f32,
     pub cumulative_cpu_seconds: f64,
     pub start_time_unix: Option<u64>,

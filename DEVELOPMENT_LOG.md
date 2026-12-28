@@ -25,3 +25,13 @@
 - Added CLI commands: audit, snapshots, applications, database.
 - Added automated tests: 9 passing.
 - Verified release build and CLI smoke tests.
+
+## 2026-12-28 — Phase 3
+
+- Implemented memory monitoring engine and guard (pressure, growth, leak suspicion, dedup, cooldown, recovery).
+- Extended SQLite storage to v2 with monitoring history and retention.
+- Added TOML configuration with validation.
+- Added CLI commands: memory, retention, config.
+- Added automated tests: 31 passing total.
+- Verified 60s live monitoring, graceful Ctrl+C, historical persistence, retention previews.
+- Measured: monitoring memory ~9.8 MB; CPU ~4.0% over 30s; sampling interval 5s.

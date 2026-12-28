@@ -20,9 +20,15 @@ FOOTPRINT development is split into phases. Phase 0 and Phase 1 are complete.
 - Baseline capture and diffing (added/removed/changed services, tasks, startup, processes).
 - Resource cost attribution over time.
 
-## Phase 3 — Memory guard (planned)
+## Phase 3 — Memory guard, history and retention (complete)
 
-- Idle detection, memory pressure signals, optional trimming hints (read-only first).
+- Memory monitoring engine with Windows memory metrics (physical, commit, process working set/private/peak).
+- Configurable read-only Memory Guard with pressure levels, sustained pressure, growth, leak suspicion, dedup, cooldown, recovery.
+- SQLite history: system/process samples, pressure/growth events, alerts, sessions, daily aggregates.
+- Retention policies with dry-run previews and protected snapshots/baselines.
+- Versioned TOML configuration.
+- CLI: memory status/top/watch/history/alerts/process, retention status/preview/prune, config show/validate.
+- 31 automated tests pass; clippy clean; release build passes.
 
 ## Phase 4 — Storage and history (planned)
 

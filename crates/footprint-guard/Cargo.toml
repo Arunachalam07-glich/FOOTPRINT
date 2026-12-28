@@ -6,5 +6,6 @@ license.workspace = true
 
 [dependencies]
 footprint-core = { path = "../footprint-core" }
+footprint-memory = { path = "../footprint-memory" }
 serde = { workspace = true }
 thiserror = { workspace = true }

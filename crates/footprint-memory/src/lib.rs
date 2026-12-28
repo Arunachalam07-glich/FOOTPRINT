@@ -1,12 +1,13 @@
-//! Memory detective (Phase 4+).
-pub struct MemoryEngine;
-impl MemoryEngine {
-    pub fn new() -> Self {
-        Self
-    }
-}
-impl Default for MemoryEngine {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+//! Memory intelligence and guard engine.
+
+pub mod analysis;
+pub mod config;
+pub mod guard;
+pub mod monitor;
+
+pub use analysis::*;
+pub use config::*;
+pub use guard::{Alert, GuardEngine};
+pub use monitor::*;
+
+pub use footprint_core::PressureLevel;

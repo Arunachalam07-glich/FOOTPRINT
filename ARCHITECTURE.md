@@ -42,3 +42,11 @@ Cargo workspace with crates under `crates/`:
 - `footprint-audit`: snapshot diffing and application attribution with confidence levels.
 - Installed applications scanner via registry Uninstall keys.
 - SystemSnapshot now carries scanner_version, applications, scan_errors, incomplete.
+
+## Phase 3 additions
+
+- `footprint-memory`: memory metrics collection, pressure classification, growth and leak suspicion, guard engine, TOML config.
+- `footprint-guard`: re-exports guard engine.
+- `footprint-storage` v2 migration: monitoring sessions, memory system/process samples, pressure/growth events, alerts, daily aggregates, snapshot pinned/baseline columns.
+- Config at `%APPDATA%\FOOTPRINT\config.toml`.
+- CLI memory/retention/config commands.

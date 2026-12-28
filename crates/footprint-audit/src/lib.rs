@@ -347,9 +347,9 @@ fn find_app_for_path(path: &str, apps: &[InstalledApplication]) -> Option<Instal
 
 fn extract_path(cmd: &str) -> Option<String> {
     let s = cmd.trim();
-    if s.starts_with('"') {
-        let end = s[1..].find('"')?;
-        return Some(s[1..1 + end].to_string());
+    if let Some(rest) = s.strip_prefix('"') {
+        let end = rest.find('"')?;
+        return Some(rest[..end].to_string());
     }
     // first token
     let tok = s.split_whitespace().next()?;
@@ -368,7 +368,7 @@ mod tests {
     use chrono::Utc;
     use footprint_core::{
         InstalledApplication, MemoryInfo, ServiceInfo, ServiceStartType, ServiceState,
-        StartupEntry, StartupLocation, SystemSnapshot,
+        SystemSnapshot,
     };
 
     fn empty_snap() -> SystemSnapshot {
