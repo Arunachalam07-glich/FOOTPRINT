@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::analysis::{leak_suspicion, process_key, rapid_growth, sustained_pressure};
 use crate::config::FootprintConfig;
-use crate::monitor::{collect_process_samples, collect_system_sample};
+use crate::monitor::{collect_process_samples, collect_system_sample, ProcessMemorySample};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Alert {
@@ -48,6 +48,16 @@ impl GuardEngine {
     }
 
     pub fn ingest(&mut self, mem: &MemoryInfo, processes: &[ProcessInfo]) -> Vec<Alert> {
+        let now = mem.captured_at;
+        let proc_samples = collect_process_samples(processes, now);
+        self.ingest_samples(mem, &proc_samples)
+    }
+
+    pub fn ingest_samples(
+        &mut self,
+        mem: &MemoryInfo,
+        proc_samples: &[ProcessMemorySample],
+    ) -> Vec<Alert> {
         self.new_alerts.clear();
         let now = mem.captured_at;
         let thresholds = self.config.thresholds.clone();
@@ -119,11 +129,8 @@ impl GuardEngine {
             });
         }
 
-        // process samples
-        let proc_samples = collect_process_samples(processes, now);
-
         // update process history
-        for ps in &proc_samples {
+        for ps in proc_samples {
             let key = process_key(ps.pid, ps.creation_time_unix);
             let hist = self.process_history.entry(key).or_default();
             hist.push_back((ps.captured_at, ps.private_bytes));
@@ -133,7 +140,7 @@ impl GuardEngine {
         }
 
         // per-process analysis
-        for ps in &proc_samples {
+        for ps in proc_samples {
             let key = process_key(ps.pid, ps.creation_time_unix);
             let hist = self.process_history.get(&key).cloned().unwrap_or_default();
 

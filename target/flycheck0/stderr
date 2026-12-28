@@ -78,4 +78,4 @@ warning: unused dependency `slint`
    |
 help: consider removing the dependency on `slint`
 warning: `footprint-ui` (manifest) generated 2 warnings
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.00s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.36s

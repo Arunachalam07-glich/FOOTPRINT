@@ -50,3 +50,11 @@ Cargo workspace with crates under `crates/`:
 - `footprint-storage` v2 migration: monitoring sessions, memory system/process samples, pressure/growth events, alerts, daily aggregates, snapshot pinned/baseline columns.
 - Config at `%APPDATA%\FOOTPRINT\config.toml`.
 - CLI memory/retention/config commands.
+
+## Phase 3.1 additions
+
+- `footprint-memory::process_monitor`: metadata cache keyed by PID + creation time.
+- `footprint-memory::scheduler`: multi-frequency sampling scheduler and bounded pending writes.
+- `footprint-windows`: basic process discovery without per-process PSAPI calls; dynamic counter helper.
+- `footprint-storage`: batched system sample and alert inserts.
+- CLI memory watch uses multi-frequency sampling, batched persistence, and final flush on shutdown.

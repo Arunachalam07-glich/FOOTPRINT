@@ -242,20 +242,29 @@ fn cmd_memory_alerts(json: bool) {
 
 fn cmd_memory_watch(interval: Option<u64>, _json: bool) {
     use std::sync::Arc;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
-    let cfg = footprint_memory::load_config();
-    let ival = interval.unwrap_or(cfg.monitoring.sampling_interval_seconds);
+    let mut cfg = footprint_memory::load_config();
+    if let Some(iv) = interval {
+        cfg.monitoring.system_interval_seconds = iv.max(1);
+    }
     // ensure windows console ctrl-c handler
     let running = Arc::new(AtomicBool::new(true));
-    // register ctrl-c handler via windows API
     STOP_FLAG.store(false, Ordering::SeqCst);
     unsafe {
         use windows::Win32::System::Console::{
             SetConsoleCtrlHandler, CTRL_BREAK_EVENT, CTRL_C_EVENT,
         };
         extern "system" fn handler(ctrl_type: u32) -> windows::core::BOOL {
-            if ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT {
+            use windows::Win32::System::Console::{
+                CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT,
+            };
+            if ctrl_type == CTRL_C_EVENT
+                || ctrl_type == CTRL_BREAK_EVENT
+                || ctrl_type == CTRL_CLOSE_EVENT
+                || ctrl_type == CTRL_LOGOFF_EVENT
+                || ctrl_type == CTRL_SHUTDOWN_EVENT
+            {
                 STOP_FLAG.store(true, Ordering::SeqCst);
                 return windows::core::BOOL(1);
             }
@@ -278,54 +287,129 @@ fn cmd_memory_watch(interval: Option<u64>, _json: bool) {
             return;
         }
     };
-    let session_id = db.create_session(ival).ok();
+    let session_interval = cfg.monitoring.system_interval_seconds;
+    let session_id = db.create_session(session_interval).ok();
     let sid_ref = session_id.as_deref();
 
-    let mut guard = footprint_memory::GuardEngine::new(cfg.clone());
+    let mut scheduler = footprint_memory::MonitorScheduler::new(cfg.clone());
+    // initial discovery
+    let discovered = footprint_windows::discover_processes_basic();
+    let meta = footprint_memory::metadata_from_discovery(&discovered);
+    scheduler.apply_discovery(&meta);
+    scheduler.mark_discovery(Instant::now());
+    scheduler.mark_static_refresh(Instant::now());
+
     let mut sample_count: u64 = 0;
-    println!("Watching memory every {}s. Press Ctrl+C to stop.", ival);
+    println!(
+        "Watching memory (system {}s, process {}s, discovery {}s). Press Ctrl+C to stop.",
+        scheduler.config().monitoring.system_interval_seconds,
+        scheduler.config().monitoring.process_interval_seconds,
+        scheduler
+            .config()
+            .monitoring
+            .process_discovery_interval_seconds
+    );
 
     while running.load(Ordering::SeqCst) {
-        let mem = match footprint_windows::get_memory_info() {
-            Ok(m) => m,
-            Err(e) => {
-                eprintln!("mem error: {}", e);
-                std::thread::sleep(Duration::from_secs(ival));
-                continue;
+        let now = Instant::now();
+        // system sample
+        if scheduler.due_system(now) {
+            match footprint_windows::get_memory_info() {
+                Ok(mem) => {
+                    let alerts = scheduler.ingest_system(&mem);
+                    for a in &alerts {
+                        println!("[ALERT][{}] {} - {}", a.severity, a.kind, a.message);
+                    }
+                    sample_count += 1;
+                    if sample_count % 5 == 0 {
+                        println!("sample {}: load {}%", sample_count, mem.memory_load_percent);
+                    }
+                    scheduler.mark_system(now);
+                }
+                Err(e) => eprintln!("mem error: {}", e),
             }
-        };
-        let procs = footprint_windows::get_processes();
-        let alerts = guard.ingest(&mem, &procs);
-        // write samples
-        let captured = mem.captured_at.to_rfc3339();
-        let _ = db.insert_system_sample(
-            sid_ref,
-            &captured,
-            mem.memory_load_percent,
-            mem.total_physical_bytes,
-            mem.available_physical_bytes,
-            mem.used_physical_bytes,
-            mem.committed_bytes,
-            mem.commit_limit_bytes,
-        );
-        let proc_samples: Vec<_> = procs
+        }
+        // process discovery
+        if scheduler.due_discovery(now) {
+            let discovered = footprint_windows::discover_processes_basic();
+            let meta = footprint_memory::metadata_from_discovery(&discovered);
+            scheduler.apply_discovery(&meta);
+            scheduler.mark_discovery(now);
+        }
+        // static metadata refresh
+        if scheduler.due_static_refresh(now) {
+            let discovered = footprint_windows::discover_processes_basic();
+            let meta = footprint_memory::metadata_from_discovery(&discovered);
+            scheduler.refresh_static(&meta);
+            scheduler.mark_static_refresh(now);
+        }
+        // process memory sampling
+        if scheduler.due_process(now) {
+            // collect dynamic counters for known processes
+            let known: Vec<footprint_memory::ProcessKey> = scheduler.cache_keys();
+            let mut dynamic = Vec::with_capacity(known.len());
+            for key in known {
+                if let Some((ws, privb, peak)) = footprint_windows::get_process_dynamic(key.0) {
+                    dynamic.push((key, ws, privb, peak));
+                }
+            }
+            let captured = chrono::Utc::now();
+            let alerts = scheduler.ingest_processes(captured, &dynamic);
+            for a in &alerts {
+                println!("[ALERT][{}] {} - {}", a.severity, a.kind, a.message);
+            }
+            scheduler.mark_process(now);
+        }
+        // db flush
+        if scheduler.due_flush(now) || scheduler.pending().system_samples.len() > 1000 {
+            let pending = scheduler.take_pending();
+            if !pending.system_samples.is_empty() {
+                let _ = db.insert_system_samples_batch(sid_ref, &pending.system_samples);
+            }
+            if !pending.process_samples.is_empty() {
+                let _ = db.insert_process_samples_batch(sid_ref, &pending.process_samples);
+            }
+            if !pending.alerts.is_empty() {
+                let rows: Vec<footprint_storage::MemoryAlertRow> = pending
+                    .alerts
+                    .iter()
+                    .map(|a| footprint_storage::MemoryAlertRow {
+                        id: a.id.clone(),
+                        key: a.key.clone(),
+                        kind: a.kind.clone(),
+                        severity: a.severity.clone(),
+                        message: a.message.clone(),
+                        created_at: a.created_at.to_rfc3339(),
+                        cooldown_until: a.cooldown_until.map(|d| d.to_rfc3339()),
+                        recovered_at: None,
+                    })
+                    .collect();
+                let _ = db.insert_alerts_batch(sid_ref, &rows);
+            }
+            scheduler.mark_flush(now);
+        }
+
+        // sleep until next due
+        let sleep_ms = 200u64;
+        std::thread::sleep(Duration::from_millis(sleep_ms));
+        if !running.load(Ordering::SeqCst) {
+            break;
+        }
+    }
+
+    // final flush
+    let pending = scheduler.take_pending();
+    if !pending.system_samples.is_empty() {
+        let _ = db.insert_system_samples_batch(sid_ref, &pending.system_samples);
+    }
+    if !pending.process_samples.is_empty() {
+        let _ = db.insert_process_samples_batch(sid_ref, &pending.process_samples);
+    }
+    if !pending.alerts.is_empty() {
+        let rows: Vec<footprint_storage::MemoryAlertRow> = pending
+            .alerts
             .iter()
-            .map(|p| {
-                (
-                    p.pid,
-                    p.start_time_unix.unwrap_or(0),
-                    p.name.clone(),
-                    p.exe_path.clone(),
-                    p.memory_bytes,
-                    p.private_bytes,
-                    p.peak_working_set_bytes,
-                )
-            })
-            .collect();
-        let _ = db.insert_process_samples_batch(sid_ref, &captured, &proc_samples);
-        // write alerts
-        for a in &alerts {
-            let row = footprint_storage::MemoryAlertRow {
+            .map(|a| footprint_storage::MemoryAlertRow {
                 id: a.id.clone(),
                 key: a.key.clone(),
                 kind: a.kind.clone(),
@@ -334,27 +418,14 @@ fn cmd_memory_watch(interval: Option<u64>, _json: bool) {
                 created_at: a.created_at.to_rfc3339(),
                 cooldown_until: a.cooldown_until.map(|d| d.to_rfc3339()),
                 recovered_at: None,
-            };
-            let _ = db.insert_alert(sid_ref, &row);
-            println!("[ALERT][{}] {} - {}", a.severity, a.kind, a.message);
-        }
-        sample_count += 1;
-        println!(
-            "sample {}: load {}%  committed {:?}",
-            sample_count, mem.memory_load_percent, mem.committed_bytes
-        );
-        // sleep
-        let mut waited = 0u64;
-        while waited < ival && running.load(Ordering::SeqCst) {
-            std::thread::sleep(Duration::from_secs(1));
-            waited += 1;
-        }
+            })
+            .collect();
+        let _ = db.insert_alerts_batch(sid_ref, &rows);
     }
 
     if let Some(sid) = session_id {
         let _ = db.close_session(&sid, sample_count);
     }
-    // unregister handler
     unsafe {
         use windows::Win32::System::Console::SetConsoleCtrlHandler;
         let _ = SetConsoleCtrlHandler(None, false);

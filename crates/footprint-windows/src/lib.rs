@@ -10,6 +10,8 @@ pub mod tasks;
 
 pub use applications::get_installed_applications;
 pub use memory::get_memory_info;
+pub use processes::discover_processes_basic;
+pub use processes::get_process_dynamic;
 pub use processes::get_processes;
 pub use services::get_services;
 pub use snapshot::capture_snapshot;

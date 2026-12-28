@@ -20,9 +20,9 @@ pub fn get_processes() -> Vec<ProcessInfo> {
         let name = p.name().to_string_lossy().to_string();
         let exe_path = p.exe().map(|x| x.to_string_lossy().to_string());
         let parent_pid = p.parent().map(|x| x.as_u32());
-        let (private_bytes, peak_working_set_bytes) = unsafe {
+        let (working_set_bytes, private_bytes, peak_working_set_bytes) = unsafe {
             process_memory_counters(pid_u32)
-                .unwrap_or_else(|| (private_bytes_for(pid_u32).unwrap_or(0), 0))
+                .unwrap_or_else(|| (p.memory(), private_bytes_for(pid_u32).unwrap_or(0), 0))
         };
         let creation = unsafe { process_creation_unix(pid_u32).unwrap_or(p.start_time()) };
 
@@ -31,7 +31,11 @@ pub fn get_processes() -> Vec<ProcessInfo> {
             parent_pid,
             name,
             exe_path,
-            memory_bytes: p.memory(),
+            memory_bytes: if working_set_bytes > 0 {
+                working_set_bytes
+            } else {
+                p.memory()
+            },
             virtual_memory_bytes: p.virtual_memory(),
             private_bytes,
             peak_working_set_bytes,
@@ -65,7 +69,11 @@ fn private_bytes_for(pid: u32) -> Option<u64> {
     }
 }
 
-unsafe fn process_memory_counters(pid: u32) -> Option<(u64, u64)> {
+pub fn get_process_dynamic(pid: u32) -> Option<(u64, u64, u64)> {
+    unsafe { process_memory_counters(pid) }
+}
+
+unsafe fn process_memory_counters(pid: u32) -> Option<(u64, u64, u64)> {
     let handle = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid).ok()?;
     let mut counters = PROCESS_MEMORY_COUNTERS_EX {
         cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
@@ -79,12 +87,38 @@ unsafe fn process_memory_counters(pid: u32) -> Option<(u64, u64)> {
     let _ = CloseHandle(handle);
     if res.is_ok() {
         Some((
+            counters.WorkingSetSize as u64,
             counters.PrivateUsage as u64,
             counters.PeakWorkingSetSize as u64,
         ))
     } else {
         None
     }
+}
+
+#[allow(clippy::type_complexity)]
+pub fn discover_processes_basic() -> Vec<(u32, u64, String, Option<String>, Option<u32>)> {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
+    let mut sys = System::new_with_specifics(
+        RefreshKind::nothing().with_processes(ProcessRefreshKind::everything()),
+    );
+    sys.refresh_processes(ProcessesToUpdate::All, true);
+    let mut out = Vec::new();
+    for (pid, p) in sys.processes() {
+        let pid_u32 = pid.as_u32();
+        let name = p.name().to_string_lossy().to_string();
+        let exe_path = p.exe().map(|x| x.to_string_lossy().to_string());
+        let parent_pid = p.parent().map(|x| x.as_u32());
+        // prefer sysinfo start time (seconds) to avoid handle opens
+        let creation = p.start_time();
+        let creation = if creation > 0 {
+            creation
+        } else {
+            unsafe { process_creation_unix(pid_u32).unwrap_or(0) }
+        };
+        out.push((pid_u32, creation, name, exe_path, parent_pid));
+    }
+    out
 }
 
 unsafe fn process_creation_unix(pid: u32) -> Option<u64> {

@@ -22,6 +22,10 @@ FOOTPRINT development is split into phases. Phase 0 and Phase 1 are complete.
 
 ## Phase 3 — Memory guard, history and retention (complete)
 
+## Phase 3.1 — Performance optimization (complete)
+
+- Multi-frequency sampling, metadata caching, batched persistence, bounded buffers, graceful flush.
+
 - Memory monitoring engine with Windows memory metrics (physical, commit, process working set/private/peak).
 - Configurable read-only Memory Guard with pressure levels, sustained pressure, growth, leak suspicion, dedup, cooldown, recovery.
 - SQLite history: system/process samples, pressure/growth events, alerts, sessions, daily aggregates.

@@ -71,6 +71,8 @@ impl Database {
     pub fn open(path: &Path) -> footprint_core::Result<Self> {
         let conn = Connection::open(path)
             .map_err(|e| footprint_core::FootprintError::Database(e.to_string()))?;
+        // Keep SQLite cache small to limit monitoring memory footprint.
+        let _ = conn.execute_batch("PRAGMA cache_size = 256; PRAGMA temp_store = FILE;");
         let mut db = Self {
             conn,
             path: path.to_string_lossy().to_string(),
@@ -583,18 +585,60 @@ impl Database {
         Ok(())
     }
 
-    pub fn insert_process_samples_batch(
+    pub fn insert_system_samples_batch(
         &mut self,
         session_id: Option<&str>,
-        captured_at: &str,
-        samples: &[(u32, u64, String, Option<String>, u64, u64, u64)],
+        samples: &[(String, u32, u64, u64, u64, Option<u64>, Option<u64>)],
     ) -> footprint_core::Result<()> {
-        // (pid, creation, name, exe_path, working_set, private, peak)
+        // (captured_at, load, total, available, used, committed, commit_limit)
         let tx = self
             .conn
             .transaction()
             .map_err(|e| footprint_core::FootprintError::Database(e.to_string()))?;
-        for (pid, creation, name, exe, ws, privb, peak) in samples {
+        for (captured, load, total, available, used, committed, commit_limit) in samples {
+            tx.execute(
+                "INSERT INTO memory_system_samples (session_id, captured_at, memory_load_percent, total_physical_bytes, available_physical_bytes, used_physical_bytes, committed_bytes, commit_limit_bytes) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![session_id, captured, *load as i64, *total as i64, *available as i64, *used as i64, committed.map(|x| x as i64), commit_limit.map(|x| x as i64)],
+            )
+            .map_err(|e| footprint_core::FootprintError::Database(e.to_string()))?;
+        }
+        tx.commit()
+            .map_err(|e| footprint_core::FootprintError::Database(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn insert_alerts_batch(
+        &mut self,
+        session_id: Option<&str>,
+        alerts: &[crate::MemoryAlertRow],
+    ) -> footprint_core::Result<()> {
+        let tx = self
+            .conn
+            .transaction()
+            .map_err(|e| footprint_core::FootprintError::Database(e.to_string()))?;
+        for a in alerts {
+            tx.execute(
+                "INSERT INTO memory_alerts (id, session_id, created_at, alert_key, kind, severity, message, cooldown_until, recovered_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![a.id, session_id, a.created_at, a.key, a.kind, a.severity, a.message, a.cooldown_until, a.recovered_at],
+            )
+            .map_err(|e| footprint_core::FootprintError::Database(e.to_string()))?;
+        }
+        tx.commit()
+            .map_err(|e| footprint_core::FootprintError::Database(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn insert_process_samples_batch(
+        &mut self,
+        session_id: Option<&str>,
+        samples: &[(String, u32, u64, String, Option<String>, u64, u64, u64)],
+    ) -> footprint_core::Result<()> {
+        // (captured_at, pid, creation, name, exe_path, working_set, private, peak)
+        let tx = self
+            .conn
+            .transaction()
+            .map_err(|e| footprint_core::FootprintError::Database(e.to_string()))?;
+        for (captured_at, pid, creation, name, exe, ws, privb, peak) in samples {
             tx.execute(
                 "INSERT INTO memory_process_samples (session_id, captured_at, pid, creation_time_unix, name, exe_path, working_set_bytes, private_bytes, peak_working_set_bytes) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![session_id, captured_at, *pid as i64, *creation as i64, name, exe, *ws as i64, *privb as i64, *peak as i64],

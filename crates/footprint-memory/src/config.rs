@@ -5,6 +5,16 @@ use std::path::PathBuf;
 pub struct MonitoringSection {
     #[serde(default = "default_sampling_interval")]
     pub sampling_interval_seconds: u64,
+    #[serde(default = "default_system_interval")]
+    pub system_interval_seconds: u64,
+    #[serde(default = "default_process_interval")]
+    pub process_interval_seconds: u64,
+    #[serde(default = "default_process_discovery_interval")]
+    pub process_discovery_interval_seconds: u64,
+    #[serde(default = "default_static_metadata_refresh")]
+    pub static_metadata_refresh_seconds: u64,
+    #[serde(default = "default_database_flush")]
+    pub database_flush_interval_seconds: u64,
     #[serde(default = "default_min_observation")]
     pub min_observation_seconds: u64,
     #[serde(default = "default_alert_cooldown")]
@@ -21,6 +31,11 @@ impl Default for MonitoringSection {
     fn default() -> Self {
         Self {
             sampling_interval_seconds: default_sampling_interval(),
+            system_interval_seconds: default_system_interval(),
+            process_interval_seconds: default_process_interval(),
+            process_discovery_interval_seconds: default_process_discovery_interval(),
+            static_metadata_refresh_seconds: default_static_metadata_refresh(),
+            database_flush_interval_seconds: default_database_flush(),
             min_observation_seconds: default_min_observation(),
             alert_cooldown_seconds: default_alert_cooldown(),
             max_process_samples: default_max_process_samples(),
@@ -131,6 +146,21 @@ fn default_schema_version() -> u32 {
 fn default_sampling_interval() -> u64 {
     5
 }
+fn default_system_interval() -> u64 {
+    2
+}
+fn default_process_interval() -> u64 {
+    5
+}
+fn default_process_discovery_interval() -> u64 {
+    15
+}
+fn default_static_metadata_refresh() -> u64 {
+    60
+}
+fn default_database_flush() -> u64 {
+    30
+}
 fn default_min_observation() -> u64 {
     300
 }
@@ -190,6 +220,14 @@ impl FootprintConfig {
         }
         if self.monitoring.sampling_interval_seconds == 0 {
             return Err("sampling_interval_seconds must be > 0".to_string());
+        }
+        if self.monitoring.system_interval_seconds == 0
+            || self.monitoring.process_interval_seconds == 0
+            || self.monitoring.process_discovery_interval_seconds == 0
+            || self.monitoring.static_metadata_refresh_seconds == 0
+            || self.monitoring.database_flush_interval_seconds == 0
+        {
+            return Err("monitoring intervals must be > 0".to_string());
         }
         if self.monitoring.min_observation_seconds == 0 {
             return Err("min_observation_seconds must be > 0".to_string());
