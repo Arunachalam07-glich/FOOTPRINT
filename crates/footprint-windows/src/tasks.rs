@@ -139,15 +139,6 @@ fn parse_schtasks_date(s: &str) -> Option<chrono::DateTime<chrono::Utc>> {
 
 // Minimal CSV row parser handling quoted fields.
 fn parse_rows(text: &str) -> Vec<Vec<String>> {
-    let mut current_row: Vec<String> = Vec::new();
-    let mut field = String::new();
-    let mut in_quotes = false;
-    let mut chars = text.chars().peekable();
-    let mut at_field_start = true;
-
-    // We'll process char by char.
-    let mut line_ended = false;
-    // Use a state machine over the whole text.
     let mut i = 0;
     let bytes: Vec<char> = text.chars().collect();
     let n = bytes.len();

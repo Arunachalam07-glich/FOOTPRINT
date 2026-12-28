@@ -1,0 +1,38 @@
+# ARCHITECTURE
+
+## Workspace
+
+Cargo workspace with crates under `crates/`:
+
+| Crate | Purpose |
+|---|---|
+| footprint-core | Shared types, errors, traits |
+| footprint-windows | Windows API scanners (read-only) |
+| footprint-audit | Diff/baseline logic (stub) |
+| footprint-memory | Memory intelligence (stub) |
+| footprint-guard | Memory guard (stub) |
+| footprint-storage | Persistence (stub, rusqlite later) |
+| footprint-power | Power intelligence (stub) |
+| footprint-ipc | IPC (stub) |
+| footprint-cli | CLI binary `footprint` |
+| footprint-agent | Agent (stub) |
+| footprint-ui | Slint UI (stub) |
+
+## Data flow
+
+`footprint-cli` calls `footprint-windows` scanners, which return `footprint-core` types. `capture_snapshot()` aggregates memory, processes, services, tasks, startup into a `SystemSnapshot` that can be serialized to JSON.
+
+## Scanners
+
+- Memory: `GlobalMemoryStatusEx` (SystemInformation module).
+- Processes: `sysinfo` plus PSAPI private bytes.
+- Services: SCM via `EnumServicesStatusExW` + `QueryServiceConfigW`.
+- Scheduled tasks: `schtasks /query /fo CSV /v` parsed in Rust (COM `ITaskService` returned E_NOINTERFACE on this machine).
+- Startup: registry `Run`/`RunOnce` (HKLM/HKCU) plus user/common startup folders via `SHGetFolderPathW`.
+
+## Principles
+
+- Read-only: no system changes, no service control, no task deletion.
+- No telemetry, no cloud, no network calls.
+- Rust only; Slint UI later; no Electron/Python.
+- All scanner errors are non-fatal: return empty/partial results.

@@ -1,7 +1,6 @@
 # Rust build artifacts
 /target
 **/*.rs.bk
-Cargo.lock
 
 # Freebuff Desktop metadata
 .freebuff/
@@ -13,3 +12,6 @@ Cargo.lock
 # OS
 Thumbs.db
 .DS_Store
+
+# gitignore by owner
+.gitignore

@@ -11,4 +11,3 @@ thiserror = { workspace = true }
 windows = { workspace = true }
 sysinfo = { workspace = true }
 chrono = { workspace = true }
-log = { workspace = true }
