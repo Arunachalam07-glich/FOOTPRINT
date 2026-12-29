@@ -360,15 +360,6 @@ fn request_exit(ui_weak: &slint::Weak<App>, tray_weak: &slint::Weak<Tray>, stop:
 
 /// Run the FOOTPRINT desktop application.
 pub fn run() -> Result<(), String> {
-    // Use Slint's software renderer by default: it keeps the process lightweight
-    // (about 40 MB working set) and avoids OpenGL driver memory overhead on
-    // systems without a capable GPU. SLINT_BACKEND still overrides this choice.
-    if std::env::var_os("SLINT_BACKEND").is_none() {
-        let _ = slint::BackendSelector::new()
-            .backend_name("winit".into())
-            .renderer_name("software".into())
-            .select();
-    }
     let cfg = footprint_memory::load_config();
     let theme_file = theme::load();
 
@@ -389,11 +380,6 @@ pub fn run() -> Result<(), String> {
     });
 
     ui.set_computer_name(native::computer_name().into());
-    if let Ok(p) = std::env::var("FOOTPRINT_UI_PAGE") {
-        if let Ok(n) = p.trim().parse::<i32>() {
-            ui.set_page(n.clamp(0, 9));
-        }
-    }
     let config_view = monitor::ConfigView::from_config(&cfg);
     apply_config_view(&ui, &config_view);
     let battery = native::battery_status();
@@ -417,7 +403,7 @@ pub fn run() -> Result<(), String> {
         ui.on_select_theme(move |id| {
             let Some(ui) = ui_weak.upgrade() else { return };
             let id = id.to_string();
-            let saved = {
+            {
                 let mut file = shared.theme_file.borrow_mut();
                 if id == "custom" && file.custom.is_none() {
                     return;
@@ -425,25 +411,16 @@ pub fn run() -> Result<(), String> {
                 if id != "custom" && theme::preset(&id).is_none() {
                     return;
                 }
-                let previous = file.active.clone();
                 file.active = id;
-                match theme::save(&file) {
-                    Ok(()) => {
-                        ui.set_theme_message("Theme applied and saved.".into());
-                        true
-                    }
-                    Err(e) => {
-                        file.active = previous;
-                        ui.set_theme_message(format!("Theme not saved: {}", e).into());
-                        false
-                    }
+                if let Err(e) = theme::save(&file) {
+                    ui.set_theme_message(format!("Theme not saved: {}", e).into());
+                } else {
+                    ui.set_theme_message("Theme applied and saved.".into());
                 }
-            };
-            if saved {
-                let hwnd = shared.hwnd.get();
-                let tray = tray_weak.upgrade();
-                refresh_theme(&ui, &shared, hwnd, tray.as_ref());
             }
+            let hwnd = shared.hwnd.get();
+            let tray = tray_weak.upgrade();
+            refresh_theme(&ui, &shared, hwnd, tray.as_ref());
         });
     }
     {

@@ -4,8 +4,18 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[[bin]]
+name = "footprint-agent"
+path = "src/main.rs"
+
 [dependencies]
 footprint-core = { path = "../footprint-core" }
+footprint-ipc = { path = "../footprint-ipc" }
+footprint-windows = { path = "../footprint-windows" }
+footprint-memory = { path = "../footprint-memory" }
+footprint-storage = { path = "../footprint-storage" }
+footprint-audit = { path = "../footprint-audit" }
 serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true }
+chrono = { workspace = true }

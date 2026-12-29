@@ -87,3 +87,8 @@ Notes:
 - Instantaneous peak CPU occurred during the 2-second state refresh; average stays far below the 1% target.
 - Helper tooling (PowerShell screenshot and click scripts) is not part of the measured process.
 - Hidden-to-tray operation was verified functionally in a debug build (window hidden, process alive and worker CPU advancing); it was not separately benchmarked in this release table.
+
+## Phase 4.2 WPF frontend (prototype)
+
+- No new benchmark run was performed for the WPF prototype. The Slint software-renderer baseline (41.1 MB working set, 20.5 MB private, 0.072% CPU) remains the comparison target.
+- `footprint-agent` reuses the same monitoring worker and storage path as the Slint frontend, so monitoring CPU and memory characteristics are unchanged.

@@ -42,6 +42,13 @@ FOOTPRINT development is split into phases. Phases 0 through 4 are complete.
 - Virtualized process and application lists; bounded in-memory buffers; rendering work skipped while hidden or minimized.
 - Verified: release UI averaging about 0.07% CPU and 41 MB working set (24 logical processors), all workspace tests and strict clippy passing.
 
+## Phase 4.2 — Premium WPF frontend prototype (complete)
+
+- `footprint-ipc`: versioned newline-delimited JSON protocol over Windows named pipes, with request-id replay protection, bounded messages, structured errors and secure ACLs.
+- `footprint-agent`: monitoring worker reused from the Slint path, served over `\\.\pipe\footprint-agent-v1`, with hello/get_overview/subscribe/unsubscribe/scan_now/set_monitoring commands and graceful shutdown.
+- `frontend/Footprint.Desktop`: WPF (.NET 10, C#) Overview prototype using the agent; six shared themes read from `theme.toml`; DWM Mica/Acrylic backdrop; no third-party NuGet packages.
+- Slint frontend retained as fallback; the other nine pages are not migrated.
+
 ## Phase 5 — Power Detective expansion (planned)
 
 - Battery drain history, sleep/wake diagnostics and Modern Standby reporting (page exists now with measured battery/AC data only).

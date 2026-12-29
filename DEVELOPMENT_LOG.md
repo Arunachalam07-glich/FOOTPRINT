@@ -73,3 +73,12 @@
 - Performance finding: the default winit-femtovg OpenGL backend allocated hundreds of MB on the test machine (WS avg 558-643 MB, peak 946 MB, private avg 463-532 MB) and grew while visible. Forcing the winit software renderer reduced this to WS avg 41.1 MB / private avg 20.5 MB with identical visuals. The app now selects the software renderer unless `SLINT_BACKEND` is set.
 - Release measurements (24 logical CPUs): visible 25 s — avg CPU 0.072%, peak 0.387%, WS avg 41.1 MB; minimized 15 s — avg CPU 0.039%, peak 0.450%, WS avg 37.0 MB. Targets (<1% CPU, <100 MB initial WS, <60 MB stretch WS) met.
 - Updated README.md, ROADMAP.md, ARCHITECTURE.md, SAFETY.md, BENCHMARKS.md and DEVELOPMENT_LOG.md.
+
+## 2026-12-29 — Phase 4.2 premium WPF frontend prototype
+
+- Added `footprint-ipc` crate: protocol types, validation, newline-delimited JSON framing (`LineBuffer`), secure named-pipe transport with ACLs; 9 unit tests pass.
+- Added `footprint-agent` binary: monitoring worker reused from `footprint-ui/src/monitor.rs`, named-pipe server with hello/get_overview/subscribe/unsubscribe/scan_now/set_monitoring commands, graceful shutdown and `--stop-on-disconnect`; 7 unit tests + 2 integration tests pass.
+- Added `frontend/Footprint.Desktop`: WPF (.NET 10, C#) project with `AgentClient`, `MainViewModel`, Overview XAML, six shared themes, DWM backdrop, custom controls (BentoCard, CircularGauge, AreaChart, ToggleSwitch) and settings persistence.
+- Kept the Slint frontend as fallback; only the Overview page is migrated.
+- Fixed Slint 1.19 API calls (`ModelRc::new`, removed unused `set_icon`) and Rust clippy warnings in `footprint-ipc`, `footprint-agent` and `footprint-ui`.
+- Verification: `cargo fmt --all -- --check`, `cargo check --workspace`, `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo build --workspace --release`, `dotnet restore`, `dotnet build -c Release` and `dotnet test -c Release` all pass.
