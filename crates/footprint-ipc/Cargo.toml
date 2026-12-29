@@ -5,7 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-footprint-core = { path = "../footprint-core" }
 serde = { workspace = true }
-thiserror = { workspace = true }
-tokio = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true }

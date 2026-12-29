@@ -168,6 +168,8 @@ A tool designed to fight background bloat should never become background bloat i
 | ----------------------- | ---------------------- |
 | Core language           | Rust                   |
 | Native desktop UI       | Slint                  |
+| Premium frontend (4.2)  | WPF (.NET 10, C#)      |
+| Monitoring agent        | footprint-agent (Rust) |
 | Windows API integration | windows-rs             |
 | Database                | SQLite / rusqlite      |
 | Serialization           | Serde                  |
@@ -230,6 +232,7 @@ Actual measurements will be published as development progresses.
 - [x] Phase 2 — Snapshots, audit and application attribution
 - [x] Phase 3 / 3.1 — Memory monitoring, guard, SQLite history, retention, performance optimization
 - [x] Phase 4 — Premium native desktop UI (Slint, themes, tray, native backdrop)
+- [x] Phase 4.2 — Premium WPF frontend prototype (Overview page over the Rust agent via local named pipe)
 - [ ] Phase 5 — Power Detective expansion (drain history, sleep/wake analysis)
 - [ ] Phase 6 — Safe optimization and restoration
 - [ ] Phase 7 — Agent and automation
@@ -292,6 +295,19 @@ cargo build --workspace --release
 ```
 
 `footprint-ui.exe` is the native Slint desktop application. All existing `footprint` CLI commands are unchanged.
+
+### Phase 4.2 WPF frontend (Overview prototype)
+
+A second, premium WPF frontend runs over the existing Rust backend through the local named pipe `\\.\pipe\footprint-agent-v1`. The Slint frontend remains the fallback and is unchanged.
+
+```powershell
+cargo build --workspace --release
+cd frontend\Footprint.Desktop
+dotnet build -c Release
+.\bin\Release\net10.0-windows\Footprint.Desktop.exe
+```
+
+The WPF app launches `footprint-agent.exe` (or reuses a running instance), shows the Overview page with live memory, process, alert and audit data, and applies the six shared themes. Only the Overview page is migrated in this phase; the other pages still use the Slint frontend.
 
 ### Phase 4 desktop UI
 

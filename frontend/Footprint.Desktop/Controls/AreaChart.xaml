@@ -1,0 +1,9 @@
+<UserControl x:Class="Footprint.Desktop.Controls.AreaChart"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             MinHeight="80">
+  <Grid>
+    <Path x:Name="FillPath" Fill="{DynamicResource BrushChartFill}" Stroke="Transparent"/>
+    <Path x:Name="LinePath" Stroke="{DynamicResource BrushHistory}" StrokeThickness="2" Fill="Transparent"/>
+  </Grid>
+</UserControl>

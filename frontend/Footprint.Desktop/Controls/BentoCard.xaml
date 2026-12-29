@@ -1,0 +1,24 @@
+<UserControl x:Class="Footprint.Desktop.Controls.BentoCard"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Grid>
+    <!-- Decorative mesh artwork (cached static vector geometry) -->
+    <Path Data="M0,0 C40,20 80,0 120,30 S200,60 240,20 S320,0 360,40 L360,120 L0,120 Z"
+          Fill="{DynamicResource BrushAccentSoft}" Opacity="0.08" Stretch="Fill" IsHitTestVisible="False"/>
+    <Border Background="{DynamicResource BrushCardGlass}" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" CornerRadius="{DynamicResource CardRadius}" Padding="18">
+      <Grid>
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+        <!-- top highlight line -->
+        <Border Height="1" VerticalAlignment="Top" Margin="-18,-18,-18,0" Background="{DynamicResource BrushCardBorderHighlight}" CornerRadius="{DynamicResource CardRadius}" IsHitTestVisible="False"/>
+        <StackPanel Margin="0,0,0,12">
+          <TextBlock Text="{Binding Title, RelativeSource={RelativeSource AncestorType=UserControl}}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource BrushText}" FontFamily="Segoe UI Variable, Segoe UI"/>
+          <TextBlock Text="{Binding Subtitle, RelativeSource={RelativeSource AncestorType=UserControl}}" FontSize="12" Foreground="{DynamicResource BrushText2}" Margin="0,2,0,0" FontFamily="Segoe UI Variable, Segoe UI"/>
+        </StackPanel>
+        <ContentPresenter Grid.Row="1"/>
+      </Grid>
+    </Border>
+  </Grid>
+</UserControl>

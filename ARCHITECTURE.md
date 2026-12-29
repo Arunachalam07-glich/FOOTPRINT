@@ -13,10 +13,11 @@ Cargo workspace with crates under `crates/`:
 | footprint-guard | Memory guard (stub) |
 | footprint-storage | Persistence (stub, rusqlite later) |
 | footprint-power | Power intelligence (stub) |
-| footprint-ipc | IPC (stub) |
+| footprint-ipc | Named-pipe IPC protocol and transport |
 | footprint-cli | CLI binary `footprint` |
-| footprint-agent | Agent (stub) |
-| footprint-ui | Slint UI (stub) |
+| footprint-agent | Monitoring agent over named pipes |
+| footprint-ui | Slint UI |
+| frontend/Footprint.Desktop | WPF frontend prototype |
 
 ## Data flow
 
@@ -58,6 +59,13 @@ Cargo workspace with crates under `crates/`:
 - `footprint-windows`: basic process discovery without per-process PSAPI calls; dynamic counter helper.
 - `footprint-storage`: batched system sample and alert inserts.
 - CLI memory watch uses multi-frequency sampling, batched persistence, and final flush on shutdown.
+
+## Phase 4.2 additions
+
+- `footprint-ipc`: protocol types, validation, newline-delimited JSON framing (`LineBuffer`), named-pipe listener with a security descriptor granting the current user, Administrators and LocalSystem; remote clients rejected; 64 KB request / 512 KB response limits.
+- `footprint-agent`: reuses the Slint monitoring worker and SQLite storage; owns the pipe; supports `--stop-on-disconnect`; exits cleanly on the last client disconnect.
+- `frontend/Footprint.Desktop`: WPF (.NET 10) Overview prototype. `AgentClient` connects, handshakes, subscribes, reconnects and exposes scan/monitoring commands. `MainViewModel` maps `OverviewState` to the UI. Six themes are read from the shared `theme.toml` (only the root `active` key is written). DWM backdrop applied through `Interop/Dwm`.
+- The Slint frontend remains the fallback and is unchanged except for Slint 1.19 API adjustments needed to keep the workspace building.
 
 ## Phase 4 additions
 

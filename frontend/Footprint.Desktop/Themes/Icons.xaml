@@ -1,0 +1,17 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- Inline icon geometry resources. -->
+  <Geometry x:Key="IconMemory">M4 4h16v16H4z M8 8h8v8H8z</Geometry>
+  <Geometry x:Key="IconChart">M3 20 L8 12 L12 16 L16 8 L21 12</Geometry>
+  <Geometry x:Key="IconAlert">M12 2 L22 20 H2 Z M12 9 v5 M12 17 h.01</Geometry>
+  <Geometry x:Key="IconProcess">M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z</Geometry>
+  <Geometry x:Key="IconGear">M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M12 2v3 M12 19v3 M2 12h3 M19 12h3</Geometry>
+  <Geometry x:Key="IconSidebar">M3 6h18 M3 12h18 M3 18h18</Geometry>
+  <Geometry x:Key="IconHome">M3 11 L12 3 L21 11 V20 H14 V14 H10 V20 H3 Z</Geometry>
+  <Geometry x:Key="IconPc">M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z</Geometry>
+  <Geometry x:Key="IconOptimize">M4 6h16 M4 12h16 M4 18h16 M8 4v4 M16 10v4 M10 16v4</Geometry>
+  <Geometry x:Key="IconAudit">M4 4h16v16H4z M8 8h8 M8 12h8 M8 16h5</Geometry>
+  <Geometry x:Key="IconSettings">M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M12 2v3 M12 19v3 M2 12h3 M19 12h3</Geometry>
+  <Geometry x:Key="IconChevronDown">M0,0 L4,4 L8,0</Geometry>
+  <Geometry x:Key="IconChevronRight">M0,0 L4,4 L0,8</Geometry>
+</ResourceDictionary>
