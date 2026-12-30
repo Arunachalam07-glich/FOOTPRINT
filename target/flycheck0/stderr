@@ -14,6 +14,7 @@ warning: unused workspace dependency `tokio`
    |
 help: consider removing the workspace dependency `tokio`
 warning: workspace (manifest) generated 2 warnings
+    Checking footprint-ui v0.1.0 (C:\Users\ARUNACHALAM K\Documents\CODING\FOOTPRINT\crates\footprint-ui)
 warning: unused dependency `footprint-guard`
   --> crates\footprint-cli\Cargo.toml:17:1
    |
@@ -32,4 +33,4 @@ warning: unused dependency `footprint-core`
   = note: `cargo::unused_dependencies` is set to `warn` by default
 help: consider removing the dependency on `footprint-core`
 warning: `footprint-power` (manifest) generated 1 warning
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.85s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 10.30s
