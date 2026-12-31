@@ -233,10 +233,94 @@ Actual measurements will be published as development progresses.
 - [x] Phase 3 / 3.1 — Memory monitoring, guard, SQLite history, retention, performance optimization
 - [x] Phase 4 — Premium native desktop UI (Slint, themes, tray, native backdrop)
 - [x] Phase 4.2 — Premium WPF frontend prototype (Overview page over the Rust agent via local named pipe)
+- [x] Phase 5.1 / 5.1.1 — Safety and optimization engine (recommendation-only analysis, explicit-approval actions, audit history, cross-process execution lock, corrected measurement timing)
+- [x] Phase 5.2 / 5.2.1 — Application memory budgets (advisory soft limits, persistent identity, state machine, recommendations, CLI, schema v5, engine hardening)
 - [ ] Phase 5 — Power Detective expansion (drain history, sleep/wake analysis)
 - [ ] Phase 6 — Safe optimization and restoration
+
+### Phase 5.1 — Safe optimization engine
+
+FOOTPRINT now has a conservative optimization foundation in `footprint-optimize`. It adds:
+
+- Recommendation-only analysis: high-memory background applications, idle applications with large working sets, sustained memory growth, potential memory leaks and memory pressure. Each finding is labeled as an observation or a confirmed problem.
+- Explicit-approval actions: optional working-set trimming (`EmptyWorkingSet`) and optional reduction of CPU priority to Below Normal. Automatic execution is off. Process termination is not implemented.
+- Protection engine: Windows critical/security/session processes, system-directory binaries, protected process targets and FOOTPRINT's own processes are refused. Unknown safety fails closed. User exclusions are supported.
+- Safety checks: PID plus process creation time, revalidation immediately before execution, plan expiry, permission checks, global and per-process cooldowns, one action at a time, mandatory user confirmation.
+- Impact measurement: before, 5 s, 30 s and 60 s samples of system memory, target working set/private bytes/peak and page faults. Working-set reduction is reported as temporary and is never presented as reclaimed physical RAM. Priority changes record the original value and can be restored; working-set trimming cannot be restored.
+- Versioned SQLite schema v3 storing plans, proposed actions, decisions, safety reasons, outcomes, errors, measurements and restorable state. Existing snapshots and Memory Guard data are unchanged.
+- Optimization settings in `%APPDATA%\FOOTPRINT\config.toml` under `[optimization]`, with safe defaults and validation.
+
+CLI usage:
+
+```powershell
+footprint optimize status
+footprint optimize scan
+footprint optimize plan
+footprint optimize preview <action-id>
+footprint optimize execute <action-id> --dry-run
+footprint optimize execute <action-id> --confirm
+footprint optimize history
+footprint optimize show <action-id>
+footprint optimize restore <action-id> --confirm
+footprint optimize config
+footprint optimize exclusions list|add <process>|remove <process>
+```
+
+Not in Phase 5.1: automatic process termination, standby-list or system-wide memory purging, service disabling, registry memory tricks, kernel drivers, pagefile changes, process injection, hard memory limits and automatic resource enforcement. Those remain out of scope or belong to later phases.
+
+### Phase 5.1.1 — Optimization safety hardening
+
+- Cross-process execution protection: a Windows named mutex (`Local\FOOTPRINT.OptimizationEngine.Execution.v1`) serializes execution and restoration across FOOTPRINT CLI processes. The lock is non-blocking; a busy or unavailable lock fails closed. Action status and cooldown history are reloaded from SQLite while holding the lock, so duplicate execution and restore races are rejected. Abandoned locks from crashed processes are recovered safely and all state is revalidated.
+- Correct measurement schedule: follow-up samples are taken at absolute monotonic deadlines of 5 s, 30 s and 60 s from execution start (total 60 s, not 95 s). Actual measurement time is stored with each sample. A target process that exits during measurement is handled gracefully.
+- Execution recovery: an `executing` intent marker is persisted under the lock before a system change. If the process stops during the action, the stored state remains `executing` and duplicate execution is refused.
+- Hardened restoration: restore shares the execution lock, re-reads the action status, and only restores priority if the target is still Below Normal. It refuses to overwrite a priority changed after optimization.
+- Hardened Windows adapter: action handles re-check the critical-process flag and identity on the same handle used for the change.
+- `crates/footprint-testmem`: standalone disposable memory test utility (`memtest.exe`, not part of the production app). Defaults to 128 MB, hard limit 256 MB, touches pages to make them resident, supports `idle` and `touch` modes, prints PID and creation time, handles Ctrl+C gracefully and exits automatically after a bounded duration (default 60 s, max 600 s). Copy it outside the FOOTPRINT folder before testing because FOOTPRINT protects its own paths and names.
 - [ ] Phase 7 — Agent and automation
 - [ ] Version 1.0 — First stable public release
+
+### Phase 5.2 — Application memory budgets
+
+FOOTPRINT now has an advisory application memory budget system in `footprint-budget`.
+
+- Advisory only: budgets are soft limits for monitoring and recommendations. There is no hard enforcement, no automatic trimming, no termination, no suspension, no priority change, no injection, no Job Object, no kernel driver, no pagefile change and no standby-list purge. Budget violations never trigger optimization automatically.
+- Persistent identity: budgets match by normalized executable path, with executable name, display name, publisher, package identity where available and observed identity mappings stored in SQLite. Budgets survive restarts and PID changes. Multi-process applications are grouped by exact executable path plus validated same-directory descendants; unrelated processes that only share a name are excluded. Grouping confidence (`high`, `medium`, `low`, `unknown`), notes and truncation are exposed.
+- Metrics: aggregated private bytes (recommended default), aggregated working set, individual process private bytes and individual process working set. Metrics are never silently substituted. Aggregated working sets can double-count shared pages because shared pages appear in more than one process working set; private bytes are closer to committed memory and are not physical RAM usage either.
+- States: `disabled`, `application_not_running`, `insufficient_data`, `within_budget`, `approaching_budget`, `budget_exceeded`, `sustained_violation`, `recovering`. Defaults: warning 80%, limit 100%, startup grace 60 s, sustained violation 30 s, alert cooldown 300 s, recovery hysteresis 10%. Durations use monotonic timing supplied by the caller and persist across command runs through stored runtime snapshots.
+- Events: warning threshold reached, budget exceeded, sustained violation, rapid memory growth (from Memory Guard alerts), budget recovery, application restarted, insufficient measurement data. Cooldowns prevent duplicate alerts.
+- Integration: `footprint memory watch` reuses the existing `MonitorScheduler` samples, metadata cache and pending Guard alerts; no second monitoring loop or background process is added. Recommendations use the Phase 5.1 safety classifier and optimization settings; working-set trimming is never recommended for private-byte budgets and is only suggested for working-set metrics with opt-in trimming, safety eligibility, an idle target and no exclusion. Nothing is executed automatically.
+- Storage: SQLite schema v5 adds `application_budgets`, `application_identity_mappings`, `budget_state_transitions`, `budget_events`, `budget_daily_summary` and `budget_config` with indexes, plus budget revision columns for optimistic concurrency and unique event/transition indexes. Unchanged states cause no database writes. Retention (`budget.history_retention_days`, default 90) prunes old events, transitions and daily summaries; budgets and identity mappings stay. Existing data is preserved.
+- Config: versioned `[budget]` section in `config.toml` with validation and safe defaults. See `footprint budget config show`.
+
+CLI usage:
+
+```powershell
+footprint budget list
+footprint budget add --exe "C:\Path\Application.exe" --limit 2GiB --metric private-bytes
+footprint budget edit <budget-id> --limit 3GiB --metric private-bytes
+footprint budget remove <budget-id>
+footprint budget enable <budget-id>
+footprint budget disable <budget-id>
+footprint budget status
+footprint budget show <budget-id>
+footprint budget history [--id <budget-id>] [--limit 30]
+footprint budget scan
+footprint budget recommend <budget-id>
+footprint budget config show|validate
+```
+
+All budget commands support `--json` where useful. `memory watch` accepts `--duration <seconds>` for bounded runs and prints `BENCH_JSON` when `FOOTPRINT_BENCH=1`; `budget add --no-enrich` skips installed-application enrichment. `budget scan` evaluates current usage, persists state changes, transitions, events and daily summaries, and prints recommendations. `budget recommend <id>` shows context (system load, safety eligibility, idle state, exclusions) and never executes actions. Example add flags: `--warning-percent`, `--grace`, `--sustained`, `--cooldown`, `--hysteresis`, `--exclude <name|path>` (repeatable), `--disabled`, `--publisher`, `--app-name`.
+
+Known limitations: budgets are advisory and do not enforce anything; working-set double counting means aggregated working set is an upper-bound view; grouping uses executable path and process tree only, so helpers launched from a different directory are not grouped; `budget scan` uses one-shot process enumeration while `memory watch` reuses scheduler samples; the Phase 5.1 session-local execution mutex limitation remains unchanged.
+
+### Phase 5.2.1 — Budget engine hardening
+
+- Grouping performance: `GroupWorld` builds normalized executable-path indexes, sample/metadata indices by path, key-to-sample lookup, validated parent edges and exclusion rules once per evaluation pass; descendant expansion is breadth-first from matched processes only. Standalone 100-budget evaluation latency dropped from 44.24 ms to 0.84 ms (about 53x faster) with the same 500-process world and no correctness weakening.
+- Timer continuity: runtime snapshots persist wall time, durable monotonic milliseconds and a boot-epoch identity (Windows `GetTickCount64` plus a rounded boot estimate). A restarted CLI or watch process continues timers only when the epoch matches, monotonic time did not move backwards, wall and monotonic deltas agree within tolerance and the gap is at most 6 hours. Otherwise timers, violation start, cooldowns and grace restart conservatively; recovery and restart alerts are suppressed on the first discontinuous observation.
+- Incomplete data: grouping reports omitted, missing-sample and uncertain-process counts, confidence drops to low/unknown, and the status marks aggregation incomplete and usage as a lower bound. Below the warning threshold the state is `insufficient_data`, never `within_budget`; a confirmed violation is still allowed when the observed lower bound exceeds the budget. This also covers metadata-without-sample and name-only uncertain processes.
+- Concurrency: schema v5 adds a `revision` column and unique event/transition indexes. `apply_budget_evaluation` checks expected revisions before writes and applies events, transitions, mappings, runtime updates and summaries in one short transaction; stale batches write nothing. `memory watch` collapses pending runtime updates to the latest per budget, keeps the initial expected revision, acknowledges revisions only after commit and resyncs from SQLite on conflict. `budget scan` retries load-evaluate-persist up to three times on conflict. Concurrent edit/remove win over stale evaluations.
+- Integrated monitoring benchmark support: `memory watch --duration <seconds>` stops cleanly after the requested duration; `budget add --no-enrich` skips the installed-application scan; setting `FOOTPRINT_BENCH=1` prints a `BENCH_JSON` summary with evaluation latency percentiles, flush/conflict/row counts, scheduler delays and missed samples.
+- Storage v5 is additive and preserves existing data. The Phase 5.1 mutex limitation is unchanged; no frontend or safety behavior changed.
 
 ## System Requirements
 

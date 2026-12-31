@@ -3,6 +3,7 @@
 //! SQLite persistence. The agent is the only database writer for the UI.
 
 use chrono::{DateTime, Local, Utc};
+use footprint_budget_monitor::{monotonic_ms, AgentActiveGuard, BudgetMonitor};
 use footprint_core::MemoryInfo;
 use footprint_memory::{
     classify_pressure, metadata_from_discovery, FootprintConfig, MonitorScheduler, PressureLevel,
@@ -432,10 +433,12 @@ pub fn spawn_worker(
     shared: Arc<Mutex<SharedState>>,
     commands: Receiver<WorkerCommand>,
     stop: Arc<AtomicBool>,
+    duration_secs: Option<u64>,
+    bench_json_path: Option<String>,
 ) -> std::thread::JoinHandle<()> {
     std::thread::Builder::new()
         .name("footprint-agent-monitor".to_string())
-        .spawn(move || run_worker(cfg, shared, commands, stop))
+        .spawn(move || run_worker(cfg, shared, commands, stop, duration_secs, bench_json_path))
         .expect("failed to start monitoring worker")
 }
 
@@ -444,7 +447,10 @@ fn run_worker(
     shared: Arc<Mutex<SharedState>>,
     commands: Receiver<WorkerCommand>,
     stop: Arc<AtomicBool>,
+    _duration_secs: Option<u64>,
+    bench_json_path: Option<String>,
 ) {
+    let _agent_guard = AgentActiveGuard::acquire();
     let mut state = AgentState::new(&cfg);
     let mut db = match Database::open_default() {
         Ok(d) => Some(d),
@@ -484,6 +490,11 @@ fn run_worker(
     }
 
     let mut scheduler = MonitorScheduler::new(cfg.clone());
+    let mut budget_monitor: Option<BudgetMonitor> = if cfg.budget.enabled {
+        db.as_ref().and_then(|d| BudgetMonitor::new(d, &cfg))
+    } else {
+        None
+    };
     let discovered = footprint_windows::discover_processes_basic();
     let meta = metadata_from_discovery(&discovered);
     scheduler.apply_discovery(&meta);
@@ -496,6 +507,15 @@ fn run_worker(
 
     let mut sample_count: u64 = 0;
     let mut dirty = false;
+    let mut bench_loops: u64 = 0;
+    let mut bench_loop_delays: u64 = 0;
+    let mut bench_max_loop_delay_ms: u64 = 0;
+    let mut bench_last_loop: Option<Instant> = None;
+    let mut bench_process_ticks: u64 = 0;
+    let mut bench_delayed_process: u64 = 0;
+    let mut bench_missed_process: u64 = 0;
+    let mut bench_last_process: Option<Instant> = None;
+    let proc_interval_ms = cfg.monitoring.process_interval_seconds.saturating_mul(1000);
 
     while !stop.load(Ordering::SeqCst) {
         loop {
@@ -546,6 +566,15 @@ fn run_worker(
         }
 
         let now = Instant::now();
+        bench_loops += 1;
+        if let Some(prev) = bench_last_loop {
+            let gap_ms = now.duration_since(prev).as_millis() as u64;
+            if gap_ms > 250 {
+                bench_loop_delays += 1;
+                bench_max_loop_delay_ms = bench_max_loop_delay_ms.max(gap_ms.saturating_sub(200));
+            }
+        }
+        bench_last_loop = Some(now);
 
         if state.monitoring_enabled {
             if scheduler.due_system(now) {
@@ -585,6 +614,17 @@ fn run_worker(
             }
 
             if scheduler.due_process(now) {
+                bench_process_ticks += 1;
+                if let Some(prev) = bench_last_process {
+                    let gap_ms = now.duration_since(prev).as_millis() as u64;
+                    if gap_ms > proc_interval_ms + 500 {
+                        bench_delayed_process += 1;
+                    }
+                    if proc_interval_ms > 0 && gap_ms >= proc_interval_ms.saturating_mul(2) {
+                        bench_missed_process += gap_ms / proc_interval_ms - 1;
+                    }
+                }
+                bench_last_process = Some(now);
                 let meta: Vec<ProcessMetadata> = scheduler.cached_metadata();
                 state.process_count = meta.len() as i32;
                 let mut dynamic = Vec::with_capacity(meta.len());
@@ -612,15 +652,28 @@ fn run_worker(
                 rows.truncate(TOP_PROCESS_LIMIT);
                 state.processes = rows;
                 scheduler.mark_process(now);
+                if let Some(wb) = budget_monitor.as_mut() {
+                    let wall = Utc::now();
+                    if let Some(d) = db.as_ref() {
+                        let _ = wb.maybe_reload(d, wall);
+                    }
+                    wb.evaluate(&scheduler, monotonic_ms(), wall);
+                }
                 dirty = true;
             }
 
             if scheduler.due_flush(now) || scheduler.pending().system_samples.len() > 1000 {
                 if let (Some(d), Some(sid)) = (db.as_mut(), session.as_deref()) {
                     flush_pending(d, Some(sid), &mut scheduler);
+                    if let Some(wb) = budget_monitor.as_mut() {
+                        wb.flush(d);
+                    }
                     state.db_size_bytes = d.db_size_bytes();
                 } else if let Some(d) = db.as_mut() {
                     flush_pending(d, None, &mut scheduler);
+                    if let Some(wb) = budget_monitor.as_mut() {
+                        wb.flush(d);
+                    }
                     state.db_size_bytes = d.db_size_bytes();
                 } else {
                     let _ = scheduler.take_pending();
@@ -641,9 +694,34 @@ fn run_worker(
     if let Some(d) = db.as_mut() {
         if let Some(sid) = session.as_deref() {
             flush_pending(d, Some(sid), &mut scheduler);
+            if let Some(wb) = budget_monitor.as_mut() {
+                wb.flush(d);
+            }
             let _ = d.close_session(sid, sample_count);
         } else {
             flush_pending(d, None, &mut scheduler);
+            if let Some(wb) = budget_monitor.as_mut() {
+                wb.flush(d);
+            }
         }
+    }
+
+    // Write benchmark summary if requested.
+    if let Some(path) = bench_json_path {
+        let summary = serde_json::json!({
+            "bench": true,
+            "sample_count": sample_count,
+            "bench_loops": bench_loops,
+            "bench_loop_delays": bench_loop_delays,
+            "bench_max_loop_delay_ms": bench_max_loop_delay_ms,
+            "bench_process_ticks": bench_process_ticks,
+            "bench_delayed_process": bench_delayed_process,
+            "bench_missed_process": bench_missed_process,
+            "budgets": budget_monitor.as_ref().map(|wb| wb.bench_summary()).unwrap_or_else(|| serde_json::json!({})),
+        });
+        let _ = std::fs::write(
+            path,
+            serde_json::to_string_pretty(&summary).unwrap_or_default(),
+        );
     }
 }

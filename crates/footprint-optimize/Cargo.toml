@@ -1,0 +1,16 @@
+[package]
+name = "footprint-optimize"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+footprint-core = { path = "../footprint-core" }
+footprint-memory = { path = "../footprint-memory" }
+footprint-windows = { path = "../footprint-windows" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+chrono = { workspace = true }
+uuid = { version = "1", features = ["v4"] }
+windows = { workspace = true }

@@ -1,24 +1,32 @@
 warning: unused workspace dependency `log`
-  --> Cargo.toml:26:1
+  --> Cargo.toml:29:1
    |
-26 | log = "0.4"
+29 | log = "0.4"
    | ^^^
    |
    = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
 help: consider removing the workspace dependency `log`
 warning: unused workspace dependency `tokio`
-  --> Cargo.toml:56:1
+  --> Cargo.toml:59:1
    |
-56 | tokio = { version = "1", features = ["full"] }
+59 | tokio = { version = "1", features = ["full"] }
    | ^^^^^
    |
 help: consider removing the workspace dependency `tokio`
 warning: workspace (manifest) generated 2 warnings
+    Checking footprint-storage v0.1.0 (C:\Users\ARUNACHALAM K\Documents\CODING\FOOTPRINT\crates\footprint-storage)
+    Checking footprint-guard v0.1.0 (C:\Users\ARUNACHALAM K\Documents\CODING\FOOTPRINT\crates\footprint-guard)
+    Checking footprint-agent v0.1.0 (C:\Users\ARUNACHALAM K\Documents\CODING\FOOTPRINT\crates\footprint-agent)
+    Checking footprint-budget v0.1.0 (C:\Users\ARUNACHALAM K\Documents\CODING\FOOTPRINT\crates\footprint-budget)
+    Checking footprint-optimize v0.1.0 (C:\Users\ARUNACHALAM K\Documents\CODING\FOOTPRINT\crates\footprint-optimize)
+    Checking footprint-memory v0.1.0 (C:\Users\ARUNACHALAM K\Documents\CODING\FOOTPRINT\crates\footprint-memory)
+    Checking footprint-cli v0.1.0 (C:\Users\ARUNACHALAM K\Documents\CODING\FOOTPRINT\crates\footprint-cli)
+    Checking footprint-testmem v0.1.0 (C:\Users\ARUNACHALAM K\Documents\CODING\FOOTPRINT\crates\footprint-testmem)
     Checking footprint-ui v0.1.0 (C:\Users\ARUNACHALAM K\Documents\CODING\FOOTPRINT\crates\footprint-ui)
 warning: unused dependency `footprint-guard`
-  --> crates\footprint-cli\Cargo.toml:17:1
+  --> crates\footprint-cli\Cargo.toml:19:1
    |
-17 | footprint-guard = { path = "../footprint-guard" }
+19 | footprint-guard = { path = "../footprint-guard" }
    | ^^^^^^^^^^^^^^^
    |
    = note: `cargo::unused_dependencies` is set to `warn` by default
@@ -33,4 +41,4 @@ warning: unused dependency `footprint-core`
   = note: `cargo::unused_dependencies` is set to `warn` by default
 help: consider removing the dependency on `footprint-core`
 warning: `footprint-power` (manifest) generated 1 warning
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 10.30s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 8.88s

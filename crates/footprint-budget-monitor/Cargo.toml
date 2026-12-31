@@ -1,0 +1,16 @@
+[package]
+name = "footprint-budget-monitor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+footprint-budget = { path = "../footprint-budget" }
+footprint-core = { path = "../footprint-core" }
+footprint-memory = { path = "../footprint-memory" }
+footprint-storage = { path = "../footprint-storage" }
+footprint-windows = { path = "../footprint-windows" }
+chrono = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+windows = { workspace = true }

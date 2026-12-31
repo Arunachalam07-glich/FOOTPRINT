@@ -1,5 +1,13 @@
+mod budget;
+
+use chrono::{DateTime, Utc};
 use footprint_audit::diff_snapshots;
-use footprint_storage::Database;
+use footprint_optimize::{
+    ApprovalRequirement, AuditSink, CooldownSeed, ExecutionStatus, MeasurementSample,
+    MeasurementSchedule, OptimizationAction, OptimizationAdapter, OptimizationEngine,
+    OptimizationPlan, FOLLOWUP_LABELS,
+};
+use footprint_storage::{Database, OptimizationActionRecord};
 use footprint_windows::capture_snapshot;
 use std::env;
 use std::sync::atomic::AtomicBool;
@@ -22,6 +30,8 @@ fn main() {
         "applications" => cmd_applications(&args),
         "database" => cmd_database(&args),
         "retention" => cmd_retention(&args),
+        "optimize" => cmd_optimize(&args),
+        "budget" => budget::cmd_budget(&args),
         "config" => cmd_config(&args),
         "help" | "--help" | "-h" => print_help(),
         _ => {
@@ -47,7 +57,12 @@ fn cmd_memory_dispatch(args: &[String]) {
                 .position(|a| a == "--interval")
                 .and_then(|i| args.get(i + 1))
                 .and_then(|s| s.parse::<u64>().ok());
-            cmd_memory_watch(interval, json);
+            let duration = args
+                .iter()
+                .position(|a| a == "--duration")
+                .and_then(|i| args.get(i + 1))
+                .and_then(|s| s.parse::<u64>().ok());
+            cmd_memory_watch(interval, json, duration);
         }
         "history" => {
             let hours = args
@@ -240,7 +255,7 @@ fn cmd_memory_alerts(json: bool) {
     }
 }
 
-fn cmd_memory_watch(interval: Option<u64>, _json: bool) {
+fn cmd_memory_watch(interval: Option<u64>, _json: bool, duration: Option<u64>) {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
@@ -290,8 +305,42 @@ fn cmd_memory_watch(interval: Option<u64>, _json: bool) {
     let session_interval = cfg.monitoring.system_interval_seconds;
     let session_id = db.create_session(session_interval).ok();
     let sid_ref = session_id.as_deref();
+    let bench_enabled = env::var("FOOTPRINT_BENCH").ok().as_deref() == Some("1");
+    let db_path = db.db_info().ok().map(|i| i.path);
+    let db_bytes = |path: &Option<String>| -> u64 {
+        path.as_ref()
+            .and_then(|p| std::fs::metadata(p).ok())
+            .map(|m| m.len())
+            .unwrap_or(0)
+    };
+    let db_bytes_start = db_bytes(&db_path);
+    let mono_start = footprint_budget_monitor::monotonic_ms();
 
     let mut scheduler = footprint_memory::MonitorScheduler::new(cfg.clone());
+    let watch_start = Instant::now();
+    let mut bench_loops: u64 = 0;
+    let mut bench_loop_delays: u64 = 0;
+    let mut bench_max_loop_delay_ms: u64 = 0;
+    let mut bench_last_loop: Option<Instant> = None;
+    let mut bench_process_ticks: u64 = 0;
+    let mut bench_delayed_process: u64 = 0;
+    let mut bench_missed_process: u64 = 0;
+    let mut bench_last_process: Option<Instant> = None;
+    let proc_interval_ms = cfg.monitoring.process_interval_seconds.saturating_mul(1000);
+    // Prevent duplicate continuous evaluation when the background agent is
+    // already running. The CLI remains standalone when the agent is absent.
+    let mut watch_budgets = if footprint_budget_monitor::agent_is_running() {
+        println!("Background agent is running; budget evaluation stays with the agent.");
+        None
+    } else {
+        budget::WatchBudgets::new(&db, &cfg)
+    };
+    if let Some(wb) = &watch_budgets {
+        println!(
+            "Evaluating {} memory budget(s) from scheduler samples (advisory only).",
+            wb.count()
+        );
+    }
     // initial discovery
     let discovered = footprint_windows::discover_processes_basic();
     let meta = footprint_memory::metadata_from_discovery(&discovered);
@@ -311,7 +360,29 @@ fn cmd_memory_watch(interval: Option<u64>, _json: bool) {
     );
 
     while running.load(Ordering::SeqCst) {
+        if let Some(d) = duration {
+            if watch_start.elapsed() >= Duration::from_secs(d.max(1)) {
+                break;
+            }
+        }
+        // If the agent starts later, hand budget evaluation over to it.
+        if watch_budgets.is_some() && footprint_budget_monitor::agent_is_running() {
+            if let Some(wb) = watch_budgets.as_mut() {
+                wb.flush(&mut db);
+            }
+            watch_budgets = None;
+            println!("Background agent started; budget evaluation moved to the agent.");
+        }
         let now = Instant::now();
+        bench_loops += 1;
+        if let Some(prev) = bench_last_loop {
+            let gap_ms = now.duration_since(prev).as_millis() as u64;
+            if gap_ms > 250 {
+                bench_loop_delays += 1;
+                bench_max_loop_delay_ms = bench_max_loop_delay_ms.max(gap_ms - 200);
+            }
+        }
+        bench_last_loop = Some(now);
         // system sample
         if scheduler.due_system(now) {
             match footprint_windows::get_memory_info() {
@@ -345,6 +416,17 @@ fn cmd_memory_watch(interval: Option<u64>, _json: bool) {
         }
         // process memory sampling
         if scheduler.due_process(now) {
+            bench_process_ticks += 1;
+            if let Some(prev) = bench_last_process {
+                let gap_ms = now.duration_since(prev).as_millis() as u64;
+                if gap_ms > proc_interval_ms + 500 {
+                    bench_delayed_process += 1;
+                }
+                if proc_interval_ms > 0 && gap_ms >= proc_interval_ms.saturating_mul(2) {
+                    bench_missed_process += gap_ms / proc_interval_ms - 1;
+                }
+            }
+            bench_last_process = Some(now);
             // collect dynamic counters for known processes
             let known: Vec<footprint_memory::ProcessKey> = scheduler.cache_keys();
             let mut dynamic = Vec::with_capacity(known.len());
@@ -359,6 +441,12 @@ fn cmd_memory_watch(interval: Option<u64>, _json: bool) {
                 println!("[ALERT][{}] {} - {}", a.severity, a.kind, a.message);
             }
             scheduler.mark_process(now);
+            if let Some(wb) = watch_budgets.as_mut() {
+                let wall = Utc::now();
+                wb.maybe_reload(&db, wall);
+                let mono = mono_start + watch_start.elapsed().as_millis() as u64;
+                wb.evaluate(&scheduler, mono, wall);
+            }
         }
         // db flush
         if scheduler.due_flush(now) || scheduler.pending().system_samples.len() > 1000 {
@@ -385,6 +473,9 @@ fn cmd_memory_watch(interval: Option<u64>, _json: bool) {
                     })
                     .collect();
                 let _ = db.insert_alerts_batch(sid_ref, &rows);
+            }
+            if let Some(wb) = watch_budgets.as_mut() {
+                wb.flush(&mut db);
             }
             scheduler.mark_flush(now);
         }
@@ -422,6 +513,9 @@ fn cmd_memory_watch(interval: Option<u64>, _json: bool) {
             .collect();
         let _ = db.insert_alerts_batch(sid_ref, &rows);
     }
+    if let Some(wb) = watch_budgets.as_mut() {
+        wb.flush(&mut db);
+    }
 
     if let Some(sid) = session_id {
         let _ = db.close_session(&sid, sample_count);
@@ -429,6 +523,27 @@ fn cmd_memory_watch(interval: Option<u64>, _json: bool) {
     unsafe {
         use windows::Win32::System::Console::SetConsoleCtrlHandler;
         let _ = SetConsoleCtrlHandler(None, false);
+    }
+    if bench_enabled {
+        let budget_stats = watch_budgets
+            .as_ref()
+            .map(|wb| wb.bench_summary())
+            .unwrap_or_else(|| serde_json::json!({}));
+        let report = serde_json::json!({
+            "watch_secs": watch_start.elapsed().as_secs_f64(),
+            "budget": budget_stats,
+            "scheduler": {
+                "loops": bench_loops,
+                "loop_delays": bench_loop_delays,
+                "max_loop_delay_ms": bench_max_loop_delay_ms,
+                "process_ticks": bench_process_ticks,
+                "delayed_process_ticks": bench_delayed_process,
+                "missed_process_ticks": bench_missed_process,
+            },
+            "db_bytes_start": db_bytes_start,
+            "db_bytes_end": db_bytes(&db_path),
+        });
+        println!("BENCH_JSON {}", report);
     }
     println!("Stopped. {} samples recorded.", sample_count);
 }
@@ -510,6 +625,24 @@ fn cmd_retention(args: &[String]) {
                     return;
                 }
             };
+            if !actual_dry {
+                if let Ok(n) = db.prune_optimization(cfg.optimization.history_retention_days) {
+                    if !json {
+                        println!(
+                            "Pruned {} optimization plan(s) older than {} days",
+                            n, cfg.optimization.history_retention_days
+                        );
+                    }
+                }
+                if let Ok((ev, tr, sm)) = db.prune_budgets(cfg.budget.history_retention_days) {
+                    if !json {
+                        println!(
+                            "Pruned {} budget event(s), {} transition(s), {} daily summary(ies) older than {} days",
+                            ev, tr, sm, cfg.budget.history_retention_days
+                        );
+                    }
+                }
+            }
             if json {
                 print_json(&preview);
             } else {
@@ -952,6 +1085,8 @@ fn print_help() {
     println!();
     println!("Commands:");
     println!("  memory status|top|watch|history|alerts|process");
+    println!("  optimize status|scan|plan|preview|execute|history|show|restore|config|exclusions");
+    println!("  budget list|add|edit|remove|enable|disable|status|show <id>|history|scan|recommend <id>|config");
     println!("  retention status|preview|prune");
     println!("  config show|validate");
     println!("  processes [--json]");
@@ -973,6 +1108,825 @@ fn print_help() {
 
 fn bytes_gb(b: u64) -> f64 {
     b as f64 / 1_073_741_824.0
+}
+
+// --- Phase 5.1: optimize commands ---
+
+fn status_name(s: ExecutionStatus) -> &'static str {
+    match s {
+        ExecutionStatus::Proposed => "proposed",
+        ExecutionStatus::Executing => "executing",
+        ExecutionStatus::Executed => "executed",
+        ExecutionStatus::Rejected => "rejected",
+        ExecutionStatus::DryRun => "dry_run",
+        ExecutionStatus::Expired => "expired",
+        ExecutionStatus::SafetyRejected => "safety_rejected",
+        ExecutionStatus::Failed => "failed",
+        ExecutionStatus::Restored => "restored",
+        ExecutionStatus::RestoreFailed => "restore_failed",
+    }
+}
+
+fn action_to_record(a: &OptimizationAction) -> OptimizationActionRecord {
+    OptimizationActionRecord {
+        id: a.id.0.clone(),
+        plan_id: a.plan_id.clone(),
+        created_at: a.created_at.to_rfc3339(),
+        expires_at: a.expires_at.to_rfc3339(),
+        pid: a.target.pid,
+        creation_time_unix: a.target.creation_time_unix,
+        process_name: a.target.name.clone(),
+        action_type: a.action_type.as_str().to_string(),
+        risk: a.risk.as_str().to_string(),
+        status: status_name(a.status).to_string(),
+        decision: a.decision.clone(),
+        decided_at: a.decided_at.map(|d| d.to_rfc3339()),
+        reason: a.reason.clone(),
+        safety_reason: a.safety_reason.clone(),
+        executed_at: a.executed_at.map(|d| d.to_rfc3339()),
+        restored_at: a.restored_at.map(|d| d.to_rfc3339()),
+        error: a.error.clone(),
+        action_json: serde_json::to_string(a).unwrap_or_default(),
+    }
+}
+
+struct StorageSink<'a> {
+    db: &'a mut Database,
+}
+
+impl AuditSink for StorageSink<'_> {
+    fn record_plan(
+        &mut self,
+        plan: &OptimizationPlan,
+        actions: &[OptimizationAction],
+    ) -> Result<(), String> {
+        let recs: Vec<OptimizationActionRecord> = actions.iter().map(action_to_record).collect();
+        let json = serde_json::to_string(plan).map_err(|e| e.to_string())?;
+        self.db
+            .save_optimization_plan(
+                &plan.id,
+                &plan.created_at.to_rfc3339(),
+                &plan.expires_at.to_rfc3339(),
+                plan.config_version,
+                &json,
+                &recs,
+            )
+            .map_err(|e| e.to_string())
+    }
+
+    fn record_action(&mut self, action: &OptimizationAction) -> Result<(), String> {
+        self.db
+            .save_optimization_action(&action_to_record(action))
+            .map_err(|e| e.to_string())
+    }
+
+    fn record_measurement(
+        &mut self,
+        action_id: &str,
+        label: &str,
+        sample: &MeasurementSample,
+    ) -> Result<(), String> {
+        let json = serde_json::to_string(sample).map_err(|e| e.to_string())?;
+        self.db
+            .insert_optimization_measurement(
+                action_id,
+                label,
+                &sample.captured_at.to_rfc3339(),
+                &json,
+            )
+            .map_err(|e| e.to_string())
+    }
+
+    fn reload_action(&mut self, action_id: &str) -> Result<Option<OptimizationAction>, String> {
+        let rec = self
+            .db
+            .get_optimization_action(action_id)
+            .map_err(|e| e.to_string())?;
+        match rec {
+            Some(r) => {
+                let action = serde_json::from_str(&r.action_json).map_err(|e| e.to_string())?;
+                Ok(Some(action))
+            }
+            None => Ok(None),
+        }
+    }
+
+    fn cooldown_history(&mut self) -> Result<Option<CooldownSeed>, String> {
+        Ok(Some(read_cooldown_seed(self.db)))
+    }
+}
+
+fn read_cooldown_seed(db: &Database) -> CooldownSeed {
+    let mut seed = CooldownSeed::default();
+    if let Ok(rows) = db.optimization_last_executed(500) {
+        for (pid, creation, ts) in rows {
+            if let Ok(dt) = DateTime::parse_from_rfc3339(&ts) {
+                let dt = dt.with_timezone(&Utc);
+                if seed.last_global.map(|g| dt > g).unwrap_or(true) {
+                    seed.last_global = Some(dt);
+                }
+                seed.per_process.push(((pid, creation), dt));
+            }
+        }
+    }
+    seed
+}
+
+fn build_optimize_engine(
+    config: &footprint_memory::FootprintConfig,
+    db: &Database,
+) -> OptimizationEngine {
+    let adapter: std::sync::Arc<dyn OptimizationAdapter> =
+        std::sync::Arc::new(footprint_optimize::WindowsAdapter::new());
+    let mut engine = OptimizationEngine::new(config.clone(), adapter);
+    let seed = read_cooldown_seed(db);
+    engine.seed_cooldowns(seed.last_global, seed.per_process);
+    engine
+}
+
+fn load_optimize_history(
+    db: &Database,
+) -> (
+    Vec<footprint_optimize::SystemHistoryPoint>,
+    Vec<footprint_optimize::ProcessHistoryPoint>,
+) {
+    let mut sys = Vec::new();
+    if let Ok(rows) = db.recent_system_history(60, 2000) {
+        for (ts, load) in rows {
+            if let Ok(dt) = DateTime::parse_from_rfc3339(&ts) {
+                sys.push(footprint_optimize::SystemHistoryPoint {
+                    captured_at: dt.with_timezone(&Utc),
+                    memory_load_percent: load.max(0) as u32,
+                });
+            }
+        }
+    }
+    let mut proc_hist = Vec::new();
+    if let Ok(rows) = db.recent_process_history(60, 5000) {
+        for (ts, pid, creation, private, ws) in rows {
+            if let Ok(dt) = DateTime::parse_from_rfc3339(&ts) {
+                proc_hist.push(footprint_optimize::ProcessHistoryPoint {
+                    captured_at: dt.with_timezone(&Utc),
+                    pid: pid.max(0) as u32,
+                    creation_time_unix: creation.max(0) as u64,
+                    private_bytes: private.max(0) as u64,
+                    working_set_bytes: ws.max(0) as u64,
+                });
+            }
+        }
+    }
+    (sys, proc_hist)
+}
+
+fn optimize_sub_arg(args: &[String], start: usize) -> Option<String> {
+    args.iter()
+        .skip(start)
+        .find(|a| !a.starts_with("--"))
+        .cloned()
+}
+
+fn print_action_detail(a: &OptimizationAction) {
+    println!("Action:     {}", a.id.0);
+    println!("Plan:       {}", a.plan_id);
+    println!("Type:       {}", a.action_type.as_str());
+    println!("Risk:       {}", a.risk.as_str());
+    println!(
+        "Target:     {} (PID {}, creation {})",
+        a.target.name, a.target.pid, a.target.creation_time_unix
+    );
+    println!(
+        "Path:       {}",
+        a.target
+            .exe_path
+            .clone()
+            .unwrap_or_else(|| "unknown".to_string())
+    );
+    println!("Status:     {}", status_name(a.status));
+    println!("Expires:    {}", a.expires_at.to_rfc3339());
+    println!("Reason:     {}", a.reason);
+    println!("Benefit:    {}", a.expected_benefit.summary);
+    println!("Permissions:");
+    for p in &a.required_permissions {
+        println!("  - {}", p.as_str());
+    }
+    println!(
+        "Approval:   {}",
+        match a.approval_requirement {
+            ApprovalRequirement::None => "none (recommendation-only)",
+            ApprovalRequirement::ExplicitUserConfirmation => "explicit user confirmation required",
+        }
+    );
+    if a.possible_side_effects.is_empty() {
+        println!("Side effects: none listed");
+    } else {
+        println!("Possible side effects:");
+        for s in &a.possible_side_effects {
+            println!("  - {}", s);
+        }
+    }
+    if let Some(r) = &a.safety_reason {
+        println!("Safety/decision reason: {}", r);
+    }
+    if let Some(e) = &a.error {
+        println!("Error:      {}", e);
+    }
+    if let Some(dec) = &a.decision {
+        println!("Decision:   {}", dec);
+    }
+    if a.executed_at.is_some() || a.measurements.before.is_some() {
+        println!("Impact:     {}", a.measurements.summary());
+    }
+    if let Some(state) = &a.original_state {
+        match state {
+            footprint_optimize::RestorableState::ProcessPriority {
+                original_priority_class,
+                ..
+            } => println!(
+                "Restorable: yes, original priority {}",
+                footprint_optimize::adapter::priority_class_name(*original_priority_class)
+            ),
+        }
+    } else if a.executed_at.is_some() {
+        println!("Restorable: no");
+    }
+}
+
+fn cmd_optimize(args: &[String]) {
+    let sub = args.get(2).map(|s| s.as_str()).unwrap_or("status");
+    let json = args.iter().any(|a| a == "--json");
+    let mut cfg = footprint_memory::load_config();
+    match sub {
+        "status" => {
+            if let Err(e) = cfg.validate() {
+                eprintln!("warning: config invalid: {}", e);
+            }
+            let db_open = Database::open_default();
+            let (plans, actions) = db_open
+                .as_ref()
+                .ok()
+                .and_then(|db| db.optimization_counts().ok())
+                .unwrap_or((0, 0));
+            let mem = footprint_windows::get_memory_info().ok();
+            if json {
+                let v = serde_json::json!({
+                    "enabled": cfg.optimization.enabled,
+                    "automatic_execution": cfg.optimization.automatic_execution,
+                    "working_set_trimming_enabled": cfg.optimization.working_set_trimming_enabled,
+                    "priority_modification_enabled": cfg.optimization.priority_modification_enabled,
+                    "force_termination_prohibited": !cfg.optimization.allow_force_termination,
+                    "protect_critical_processes": cfg.optimization.protect_critical_processes,
+                    "require_user_confirmation": cfg.optimization.require_user_confirmation,
+                    "per_process_cooldown_seconds": cfg.optimization.per_process_cooldown_seconds,
+                    "global_cooldown_seconds": cfg.optimization.global_cooldown_seconds,
+                    "max_concurrent_actions": cfg.optimization.max_concurrent_actions,
+                    "plan_expiry_seconds": cfg.optimization.plan_expiry_seconds,
+                    "exclusions": cfg.optimization.exclusions,
+                    "plans": plans,
+                    "actions": actions,
+                    "memory_load_percent": mem.as_ref().map(|m| m.memory_load_percent),
+                });
+                print_json(&v);
+            } else {
+                println!("Optimization engine");
+                println!(
+                    "  config path: {}",
+                    footprint_memory::config_path().display()
+                );
+                println!("  engine enabled: {}", cfg.optimization.enabled);
+                println!(
+                    "  automatic execution: {} (disabled by design)",
+                    cfg.optimization.automatic_execution
+                );
+                println!(
+                    "  working-set trimming: {}",
+                    if cfg.optimization.working_set_trimming_enabled {
+                        "enabled (explicit approval still required)"
+                    } else {
+                        "disabled (default)"
+                    }
+                );
+                println!(
+                    "  priority modification: {}",
+                    if cfg.optimization.priority_modification_enabled {
+                        "enabled (explicit approval still required)"
+                    } else {
+                        "disabled (default)"
+                    }
+                );
+                println!("  forced termination: prohibited");
+                println!(
+                    "  critical process protection: {}",
+                    cfg.optimization.protect_critical_processes
+                );
+                println!(
+                    "  user confirmation required: {}",
+                    cfg.optimization.require_user_confirmation
+                );
+                println!(
+                    "  cooldowns: per-process {}s, global {}s",
+                    cfg.optimization.per_process_cooldown_seconds,
+                    cfg.optimization.global_cooldown_seconds
+                );
+                println!(
+                    "  max concurrent actions: {}",
+                    cfg.optimization.max_concurrent_actions
+                );
+                println!("  exclusions: {}", cfg.optimization.exclusions.len());
+                println!("  stored plans: {}  stored actions: {}", plans, actions);
+                if let Some(m) = mem {
+                    println!(
+                        "  current memory load: {}% ({} bytes available of {} bytes)",
+                        m.memory_load_percent, m.available_physical_bytes, m.total_physical_bytes
+                    );
+                }
+                println!(
+                    "  mode: recommendation and explicit-approval only; no automatic activity"
+                );
+            }
+        }
+        "scan" => {
+            if let Err(e) = cfg.validate() {
+                eprintln!("config invalid: {}", e);
+                std::process::exit(2);
+            }
+            let db = Database::open_default().ok();
+            let (sys_hist, proc_hist) = db.as_ref().map(load_optimize_history).unwrap_or_default();
+            let engine = match db.as_ref() {
+                Some(db) => build_optimize_engine(&cfg, db),
+                None => {
+                    let adapter: std::sync::Arc<dyn OptimizationAdapter> =
+                        std::sync::Arc::new(footprint_optimize::WindowsAdapter::new());
+                    OptimizationEngine::new(cfg.clone(), adapter)
+                }
+            };
+            match engine.scan_with_history(&sys_hist, &proc_hist, Utc::now()) {
+                Ok(report) => {
+                    if json {
+                        print_json(&report);
+                    } else {
+                        println!(
+                            "Recommendation scan (read-only) at {}",
+                            report.generated_at.to_rfc3339()
+                        );
+                        println!(
+                            "Memory load: {}%  available: {} bytes  committed: {}",
+                            report.memory_load_percent,
+                            report.available_physical_bytes,
+                            report
+                                .committed_bytes
+                                .map(|c| c.to_string())
+                                .unwrap_or_else(|| "n/a".to_string())
+                        );
+                        println!(
+                            "Findings: {}  skipped protected: {} unknown: {} excluded: {}",
+                            report.findings.len(),
+                            report.skipped_protected,
+                            report.skipped_unknown,
+                            report.skipped_excluded
+                        );
+                        for f in &report.findings {
+                            println!("  [{}] {}: {}", f.evidence, f.kind, f.message);
+                            println!("      -> {}", f.recommendation);
+                        }
+                        for n in &report.notes {
+                            println!("  note: {}", n);
+                        }
+                        println!("No changes were made.");
+                    }
+                }
+                Err(e) => eprintln!("scan error: {}", e),
+            }
+        }
+        "plan" => {
+            if let Err(e) = cfg.validate() {
+                eprintln!("config invalid: {}", e);
+                std::process::exit(2);
+            }
+            let mut db = match Database::open_default() {
+                Ok(d) => d,
+                Err(e) => {
+                    eprintln!("db error: {}", e);
+                    return;
+                }
+            };
+            let (sys_hist, proc_hist) = load_optimize_history(&db);
+            let engine = build_optimize_engine(&cfg, &db);
+            let mut sink = StorageSink { db: &mut db };
+            match engine.create_plan(Utc::now(), &sys_hist, &proc_hist, Some(&mut sink)) {
+                Ok(plan) => {
+                    if json {
+                        print_json(&plan);
+                    } else {
+                        println!(
+                            "Plan: {} (created {})",
+                            plan.id,
+                            plan.created_at.to_rfc3339()
+                        );
+                        println!("Expires: {}", plan.expires_at.to_rfc3339());
+                        println!(
+                            "Actions: {} (executable: {})",
+                            plan.actions.len(),
+                            plan.actions.iter().filter(|a| a.is_executable()).count()
+                        );
+                        for a in &plan.actions {
+                            println!(
+                                "  {}  {:<16} {:<13} {:<16} {} (PID {}, creation {})",
+                                a.id.0,
+                                a.action_type.as_str(),
+                                a.risk.as_str(),
+                                status_name(a.status),
+                                a.target.name,
+                                a.target.pid,
+                                a.target.creation_time_unix
+                            );
+                        }
+                        for n in &plan.notes {
+                            println!("  note: {}", n);
+                        }
+                        println!("Plan stored. Nothing was executed. Use 'footprint optimize preview <action-id>'.");
+                    }
+                }
+                Err(e) => eprintln!("plan error: {}", e),
+            }
+        }
+        "preview" | "show" => {
+            let Some(id) = optimize_sub_arg(args, 3) else {
+                eprintln!("usage: footprint optimize {} <action-id> [--json]", sub);
+                return;
+            };
+            let db = match Database::open_default() {
+                Ok(d) => d,
+                Err(e) => {
+                    eprintln!("db error: {}", e);
+                    return;
+                }
+            };
+            let rec = match db.get_optimization_action(&id) {
+                Ok(Some(r)) => r,
+                Ok(None) => {
+                    eprintln!("action not found: {}", id);
+                    return;
+                }
+                Err(e) => {
+                    eprintln!("db error: {}", e);
+                    return;
+                }
+            };
+            let action: OptimizationAction = match serde_json::from_str(&rec.action_json) {
+                Ok(a) => a,
+                Err(e) => {
+                    eprintln!("stored action parse error: {}", e);
+                    return;
+                }
+            };
+            if json {
+                print_json(&action);
+            } else {
+                print_action_detail(&action);
+                if sub == "show" {
+                    if let Ok(rows) = db.optimization_measurements(&id) {
+                        if !rows.is_empty() {
+                            println!("Measurements ({}):", rows.len());
+                            for (label, ts, sample) in rows {
+                                println!("  [{}] {} {}", label, ts, sample);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        "execute" => {
+            let Some(id) = optimize_sub_arg(args, 3) else {
+                eprintln!("usage: footprint optimize execute <action-id> [--dry-run] [--confirm]");
+                return;
+            };
+            let dry_run = args.iter().any(|a| a == "--dry-run");
+            let confirm = args.iter().any(|a| a == "--confirm");
+            if let Err(e) = cfg.validate() {
+                eprintln!("config invalid: {}", e);
+                std::process::exit(2);
+            }
+            let mut db = match Database::open_default() {
+                Ok(d) => d,
+                Err(e) => {
+                    eprintln!("db error: {}", e);
+                    return;
+                }
+            };
+            let rec = match db.get_optimization_action(&id) {
+                Ok(Some(r)) => r,
+                Ok(None) => {
+                    eprintln!("action not found: {}", id);
+                    return;
+                }
+                Err(e) => {
+                    eprintln!("db error: {}", e);
+                    return;
+                }
+            };
+            let action: OptimizationAction = match serde_json::from_str(&rec.action_json) {
+                Ok(a) => a,
+                Err(e) => {
+                    eprintln!("stored action parse error: {}", e);
+                    return;
+                }
+            };
+            print_action_detail(&action);
+            let plan_expires = db
+                .get_optimization_plan(&action.plan_id)
+                .ok()
+                .flatten()
+                .and_then(|j| serde_json::from_str::<OptimizationPlan>(&j).ok())
+                .map(|p| p.expires_at)
+                .unwrap_or(action.expires_at);
+            if !dry_run && !confirm {
+                println!("Refusing to execute without explicit confirmation.");
+                println!("Review the details, then re-run with --confirm or test with --dry-run.");
+                std::process::exit(2);
+            }
+            let mut engine = build_optimize_engine(&cfg, &db);
+            let outcome = {
+                let mut sink = StorageSink { db: &mut db };
+                engine.execute_action(
+                    &action,
+                    plan_expires,
+                    confirm,
+                    dry_run,
+                    Utc::now(),
+                    Some(&mut sink),
+                )
+            };
+            println!(
+                "Result: {} - {}",
+                status_name(outcome.status),
+                outcome.message
+            );
+            if outcome.executed && !dry_run {
+                let mut updated = outcome.action.clone();
+                // Absolute monotonic deadlines: 5 s, 30 s and 60 s from start.
+                // Total follow-up duration is 60 s, not 5 + 30 + 60 s.
+                let schedule = MeasurementSchedule::standard(std::time::Instant::now());
+                for (i, label) in FOLLOWUP_LABELS.iter().enumerate() {
+                    schedule.wait_until_deadline(i);
+                    let elapsed_ms = schedule.elapsed().as_millis() as u64;
+                    let mut sink = StorageSink { db: &mut db };
+                    engine.capture_followup(
+                        &mut updated,
+                        label,
+                        Utc::now(),
+                        Some(elapsed_ms),
+                        Some(&mut sink),
+                    );
+                }
+                {
+                    let mut sink = StorageSink { db: &mut db };
+                    let _ = sink.record_action(&updated);
+                }
+                println!("Impact: {}", updated.measurements.summary());
+            }
+        }
+        "restore" => {
+            let Some(id) = optimize_sub_arg(args, 3) else {
+                eprintln!("usage: footprint optimize restore <action-id> --confirm");
+                return;
+            };
+            let confirm = args.iter().any(|a| a == "--confirm");
+            let mut db = match Database::open_default() {
+                Ok(d) => d,
+                Err(e) => {
+                    eprintln!("db error: {}", e);
+                    return;
+                }
+            };
+            let rec = match db.get_optimization_action(&id) {
+                Ok(Some(r)) => r,
+                Ok(None) => {
+                    eprintln!("action not found: {}", id);
+                    return;
+                }
+                Err(e) => {
+                    eprintln!("db error: {}", e);
+                    return;
+                }
+            };
+            let action: OptimizationAction = match serde_json::from_str(&rec.action_json) {
+                Ok(a) => a,
+                Err(e) => {
+                    eprintln!("stored action parse error: {}", e);
+                    return;
+                }
+            };
+            if !confirm {
+                println!("Restore requires --confirm. Only reversible settings (process priority) can be restored.");
+                std::process::exit(2);
+            }
+            let mut engine = build_optimize_engine(&cfg, &db);
+            let mut sink = StorageSink { db: &mut db };
+            let outcome = engine.restore_action(&action, confirm, Utc::now(), Some(&mut sink));
+            println!(
+                "Result: {} - {}",
+                status_name(outcome.status),
+                outcome.message
+            );
+        }
+        "history" => {
+            let limit = parse_limit(args).unwrap_or(20);
+            let db = match Database::open_default() {
+                Ok(d) => d,
+                Err(e) => {
+                    eprintln!("db error: {}", e);
+                    return;
+                }
+            };
+            match db.list_optimization_actions(limit) {
+                Ok(rows) => {
+                    if json {
+                        let v: Vec<_> = rows
+                            .iter()
+                            .map(|r| {
+                                serde_json::json!({
+                                    "id": r.id,
+                                    "plan_id": r.plan_id,
+                                    "created_at": r.created_at,
+                                    "process": r.process_name,
+                                    "pid": r.pid,
+                                    "creation_time_unix": r.creation_time_unix,
+                                    "action_type": r.action_type,
+                                    "risk": r.risk,
+                                    "status": r.status,
+                                    "decision": r.decision,
+                                    "executed_at": r.executed_at,
+                                    "safety_reason": r.safety_reason,
+                                    "error": r.error,
+                                })
+                            })
+                            .collect();
+                        print_json(&v);
+                    } else {
+                        println!(
+                            "{:<38}  {:<20}  {:<16}  {:<13}  {:<16}  PROCESS",
+                            "ID", "CREATED", "TYPE", "RISK", "STATUS"
+                        );
+                        for r in &rows {
+                            println!(
+                                "{:<38}  {:<20}  {:<16}  {:<13}  {:<16}  {} (PID {})",
+                                r.id,
+                                r.created_at.chars().take(19).collect::<String>(),
+                                r.action_type,
+                                r.risk,
+                                r.status,
+                                r.process_name,
+                                r.pid
+                            );
+                        }
+                        println!("{} action(s)", rows.len());
+                    }
+                }
+                Err(e) => eprintln!("db error: {}", e),
+            }
+        }
+        "config" => {
+            let csub = args.get(3).map(|s| s.as_str()).unwrap_or("show");
+            match csub {
+                "show" => {
+                    if json {
+                        print_json(&cfg.optimization);
+                    } else {
+                        println!("config path: {}", footprint_memory::config_path().display());
+                        println!("optimization.version = {}", cfg.optimization.version);
+                        println!("optimization.enabled = {}", cfg.optimization.enabled);
+                        println!(
+                            "optimization.automatic_execution = {}",
+                            cfg.optimization.automatic_execution
+                        );
+                        println!(
+                            "optimization.working_set_trimming_enabled = {}",
+                            cfg.optimization.working_set_trimming_enabled
+                        );
+                        println!(
+                            "optimization.priority_modification_enabled = {}",
+                            cfg.optimization.priority_modification_enabled
+                        );
+                        println!(
+                            "optimization.allow_force_termination = {} (must stay false)",
+                            cfg.optimization.allow_force_termination
+                        );
+                        println!(
+                            "optimization.protect_critical_processes = {} (mandatory)",
+                            cfg.optimization.protect_critical_processes
+                        );
+                        println!(
+                            "optimization.require_user_confirmation = {} (mandatory)",
+                            cfg.optimization.require_user_confirmation
+                        );
+                        println!(
+                            "optimization.per_process_cooldown_seconds = {}",
+                            cfg.optimization.per_process_cooldown_seconds
+                        );
+                        println!(
+                            "optimization.global_cooldown_seconds = {}",
+                            cfg.optimization.global_cooldown_seconds
+                        );
+                        println!(
+                            "optimization.max_concurrent_actions = {}",
+                            cfg.optimization.max_concurrent_actions
+                        );
+                        println!(
+                            "optimization.plan_expiry_seconds = {}",
+                            cfg.optimization.plan_expiry_seconds
+                        );
+                        println!(
+                            "optimization.history_retention_days = {}",
+                            cfg.optimization.history_retention_days
+                        );
+                        println!(
+                            "optimization.exclusions = {:?}",
+                            cfg.optimization.exclusions
+                        );
+                    }
+                }
+                "validate" => match cfg.validate() {
+                    Ok(()) => println!("config valid"),
+                    Err(e) => {
+                        eprintln!("config invalid: {}", e);
+                        std::process::exit(2);
+                    }
+                },
+                _ => eprintln!("usage: footprint optimize config [show|validate]"),
+            }
+        }
+        "exclusions" => {
+            let esub = args.get(3).map(|s| s.as_str()).unwrap_or("list");
+            match esub {
+                "list" => {
+                    if json {
+                        print_json(&cfg.optimization.exclusions);
+                    } else if cfg.optimization.exclusions.is_empty() {
+                        println!("No exclusions configured.");
+                    } else {
+                        for e in &cfg.optimization.exclusions {
+                            println!("{}", e);
+                        }
+                    }
+                }
+                "add" => {
+                    let Some(proc_name) = args.get(4).map(|s| s.trim().to_string()) else {
+                        eprintln!("usage: footprint optimize exclusions add <process>");
+                        return;
+                    };
+                    if proc_name.is_empty() {
+                        eprintln!("process name must not be empty");
+                        std::process::exit(2);
+                    }
+                    if cfg
+                        .optimization
+                        .exclusions
+                        .iter()
+                        .any(|e| e.eq_ignore_ascii_case(&proc_name))
+                    {
+                        println!("already excluded: {}", proc_name);
+                        return;
+                    }
+                    cfg.optimization.exclusions.push(proc_name.clone());
+                    if let Err(e) = cfg.validate() {
+                        eprintln!("config invalid: {}", e);
+                        std::process::exit(2);
+                    }
+                    if let Err(e) = footprint_memory::save_config(&cfg) {
+                        eprintln!("save error: {}", e);
+                        return;
+                    }
+                    println!("excluded: {}", proc_name);
+                }
+                "remove" => {
+                    let Some(proc_name) = args.get(4).map(|s| s.trim().to_string()) else {
+                        eprintln!("usage: footprint optimize exclusions remove <process>");
+                        return;
+                    };
+                    let before = cfg.optimization.exclusions.len();
+                    cfg.optimization
+                        .exclusions
+                        .retain(|e| !e.eq_ignore_ascii_case(&proc_name));
+                    if cfg.optimization.exclusions.len() == before {
+                        println!("not in exclusions: {}", proc_name);
+                        return;
+                    }
+                    if let Err(e) = footprint_memory::save_config(&cfg) {
+                        eprintln!("save error: {}", e);
+                        return;
+                    }
+                    println!("removed exclusion: {}", proc_name);
+                }
+                _ => eprintln!(
+                    "usage: footprint optimize exclusions list|add <process>|remove <process>"
+                ),
+            }
+        }
+        _ => {
+            eprintln!("usage: footprint optimize status|scan|plan|preview <id>|execute <id>|history|show <id>|restore <id>|config|exclusions");
+            std::process::exit(2);
+        }
+    }
 }
 
 fn truncate(s: &str, n: usize) -> String {

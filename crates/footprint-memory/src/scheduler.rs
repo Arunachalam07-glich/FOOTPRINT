@@ -106,6 +106,7 @@ pub struct MonitorScheduler {
     last_flush: Option<Instant>,
     last_memory: Option<MemoryInfo>,
     last_private: HashMap<ProcessKey, u64>,
+    last_samples: Vec<ProcessMemorySample>,
 }
 
 impl MonitorScheduler {
@@ -123,7 +124,19 @@ impl MonitorScheduler {
             last_flush: None,
             last_memory: None,
             last_private: HashMap::new(),
+            last_samples: Vec::new(),
         }
+    }
+
+    /// Process samples from the most recent process ingest. Used by budget
+    /// evaluation so it reuses the same samples and never scans twice.
+    pub fn last_process_samples(&self) -> &[ProcessMemorySample] {
+        &self.last_samples
+    }
+
+    /// Last system memory sample passed to the scheduler.
+    pub fn last_memory(&self) -> Option<&MemoryInfo> {
+        self.last_memory.as_ref()
     }
 
     pub fn config(&self) -> &FootprintConfig {
@@ -253,6 +266,7 @@ impl MonitorScheduler {
             });
         }
         self.pending.push_processes(captured_at, &samples);
+        self.last_samples = samples.clone();
         let mem = self.last_memory.clone().unwrap_or(MemoryInfo {
             captured_at,
             memory_load_percent: 0,

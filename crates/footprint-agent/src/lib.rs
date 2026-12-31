@@ -28,6 +28,8 @@ pub struct AgentOptions {
     /// Exit shortly after the last frontend disconnects (used when background
     /// monitoring is disabled in the frontend preferences).
     pub stop_on_disconnect: bool,
+    /// Optional automatic stop after this many seconds (benchmarking).
+    pub duration_secs: Option<u64>,
 }
 
 struct ConnectionContext {
@@ -306,7 +308,15 @@ pub fn run(options: AgentOptions) -> Result<(), String> {
     let shared: Arc<Mutex<SharedState>> = Arc::new(Mutex::new(SharedState::default()));
     let (cmd_tx, cmd_rx) = channel::<WorkerCommand>();
     let stop = Arc::new(AtomicBool::new(false));
-    let worker = monitor::spawn_worker(cfg, shared.clone(), cmd_rx, stop.clone());
+    let bench_json_path = std::env::var("FOOTPRINT_BENCH_JSON").ok();
+    let worker = monitor::spawn_worker(
+        cfg,
+        shared.clone(),
+        cmd_rx,
+        stop.clone(),
+        options.duration_secs,
+        bench_json_path,
+    );
 
     let listener = footprint_ipc::transport::PipeListener::bind()?;
     let clients = Arc::new(AtomicUsize::new(0));
@@ -349,7 +359,14 @@ pub fn run(options: AgentOptions) -> Result<(), String> {
 
     // Main loop: wait for the stop flag, or for the disconnect grace period
     // when running in stop-on-disconnect mode.
+    let started = Instant::now();
     while !stop.load(Ordering::SeqCst) {
+        if let Some(secs) = options.duration_secs {
+            if started.elapsed() >= Duration::from_secs(secs.max(1)) {
+                stop.store(true, Ordering::SeqCst);
+                break;
+            }
+        }
         if options.stop_on_disconnect
             && any_client_seen.load(Ordering::SeqCst)
             && clients.load(Ordering::SeqCst) == 0

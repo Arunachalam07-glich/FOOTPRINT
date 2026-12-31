@@ -14,7 +14,15 @@ fn main() {
         return;
     }
     let stop_on_disconnect = args.iter().any(|a| a == "--stop-on-disconnect");
-    let result = footprint_agent::run(footprint_agent::AgentOptions { stop_on_disconnect });
+    let duration_secs = args
+        .iter()
+        .position(|a| a == "--duration")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|s| s.parse::<u64>().ok());
+    let result = footprint_agent::run(footprint_agent::AgentOptions {
+        stop_on_disconnect,
+        duration_secs,
+    });
     if let Err(e) = result {
         // "agent already running" is a normal condition when a background agent exists.
         let _ = std::fs::write(

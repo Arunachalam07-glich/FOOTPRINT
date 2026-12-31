@@ -1284,6 +1284,8 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "footprint-audit",
+ "footprint-budget",
+ "footprint-budget-monitor",
  "footprint-core",
  "footprint-ipc",
  "footprint-memory",
@@ -1307,14 +1309,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "footprint-budget"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "footprint-core",
+ "footprint-memory",
+ "footprint-optimize",
+ "footprint-windows",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.27",
+ "uuid",
+]
+
+[[package]]
+name = "footprint-budget-monitor"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "footprint-budget",
+ "footprint-core",
+ "footprint-memory",
+ "footprint-storage",
+ "footprint-windows",
+ "serde",
+ "serde_json",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "footprint-cli"
 version = "0.1.0"
 dependencies = [
  "chrono",
  "footprint-audit",
+ "footprint-budget",
+ "footprint-budget-monitor",
  "footprint-core",
- "footprint-guard",
  "footprint-memory",
+ "footprint-optimize",
  "footprint-storage",
  "footprint-windows",
  "serde",
@@ -1367,6 +1401,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "footprint-optimize"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "footprint-core",
+ "footprint-memory",
+ "footprint-windows",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.27",
+ "uuid",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "footprint-power"
 version = "0.1.0"
 dependencies = [
@@ -1386,6 +1435,13 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.27",
  "uuid",
+]
+
+[[package]]
+name = "footprint-testmem"
+version = "0.1.0"
+dependencies = [
+ "windows 0.62.2",
 ]
 
 [[package]]
